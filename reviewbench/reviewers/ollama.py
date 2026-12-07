@@ -32,7 +32,7 @@ class OllamaReviewer:
             return False, f"model {self.model!r} not pulled (run: ollama pull {self.model})"
         return True, ""
 
-    def request_body(self, task_prompt: str, code: str) -> dict:
+    def request_body(self, task_prompt: str, code: str, context: str = "") -> dict:
         options = {"temperature": 0}
         if self.num_ctx:
             options["num_ctx"] = self.num_ctx
@@ -44,11 +44,11 @@ class OllamaReviewer:
             "think": self.think,
             "options": options,
             "messages": ([{"role": "system", "content": self.prompt.system}] if self.prompt.system else [])
-            + [{"role": "user", "content": self.prompt.render(task_prompt, code)}],
+            + [{"role": "user", "content": self.prompt.render(task_prompt, code, context)}],
         }
 
-    def review(self, task_prompt: str, code: str) -> ReviewResult:
-        body = json.dumps(self.request_body(task_prompt, code)).encode("utf-8")
+    def review(self, task_prompt: str, code: str, context: str = "") -> ReviewResult:
+        body = json.dumps(self.request_body(task_prompt, code, context)).encode("utf-8")
         req = urllib.request.Request(f"{self.url}/api/chat", body, {"Content-Type": "application/json"})
         start = time.perf_counter()
         with urllib.request.urlopen(req, timeout=self.timeout_s) as r:

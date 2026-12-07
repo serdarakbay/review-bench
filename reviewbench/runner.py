@@ -81,12 +81,12 @@ def is_retryable(e: Exception) -> bool:
 
 def review_with_retries(
     reviewer: Reviewer, task_prompt: str, code: str, max_retries: int = 5, base_delay_s: float = 2.0,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] = time.sleep, context: str = "",
 ) -> ReviewResult:
     """Call reviewer.review; on a retryable error wait base*2^attempt (+jitter) and try again."""
     for attempt in range(max_retries + 1):
         try:
-            return reviewer.review(task_prompt, code)
+            return reviewer.review(task_prompt, code, context)
         except Exception as e:
             if attempt == max_retries or not is_retryable(e):
                 raise
@@ -156,7 +156,8 @@ def run_reviews(
                 return
             record = _record(s, reviewer, run_dir.name)
             try:
-                res = review_with_retries(reviewer, s["task_prompt"], s["code"], max_retries, base_delay_s, sleep)
+                res = review_with_retries(reviewer, s["task_prompt"], s["code"], max_retries, base_delay_s, sleep,
+                                          s.get("context", ""))
             except Exception as e:
                 if is_quota_exhausted(e):
                     stop(reviewer.name, str(e)[:300])

@@ -189,6 +189,143 @@ the runs is not reflected (Argon was logged at its introductory price, half the 
 `--task` the reviewer is told to infer the intent from the code. One reviewer, one verdict, one line:
 a file with several bugs gets only the first one the reviewer reports.
 
+## Graph layer (Relate)
+
+Every benchmark result is also a graph: which writer wrote which code, which bug was injected where, and
+what every reviewer said about it. The graph answers questions that are awkward in flat JSONL ("which
+reviewer misses off-by-one bugs in Gemini's code?") and powers two features: `route`, which recommends a
+reviewer and prompt for new code from similar past cases, and a graph-context prompt that tells a reviewer
+what went wrong in similar code before.
+
+### How it uses Relate
+
+- **Mode: single file** (`reviewbench.rl` in the repository root, about 20 MB).
+- **Why this mode:** the graph is a derived, read-mostly artifact. One file can be committed, so you can
+  inspect it without building anything, and copied or deleted as a unit. In-memory mode would vanish when
+  the process ends; a directory store adds nothing for one writer that rebuilds the whole graph at once.
+  `graph build` recreates the file from the published `data/`, `results/` and `docs/` in about 2 seconds.
+- **Used from Python, embedded** (`relate-db` on PyPI, `import relate`); no server, no API key.
+
+What the graph models:
+
+```
+(:Writer {name})-[:WROTE]->(:Sample {key, sample_id, dataset, is_buggy, bug_line, mutation, adjudication, code, embedding})
+(:Sample)-[:SOLVES]->(:Task {task_id, benchmark, prompt})
+(:Sample)-[:HAS_BUG]->(:BugType {name})
+(:Reviewer {name, model})-[:REVIEWED {run_id, prompt, verdict, reported_line, line_hit, explanation,
+                                      cost_usd, latency_s, right_reason}]->(:Sample)
+```
+
+| node / relationship | count |
+|---|---|
+| Writer / Task / Sample / BugType / Reviewer | 3 / 493 / 1,009 / 7 / 5 |
+| WROTE / SOLVES / HAS_BUG / REVIEWED | 1,009 / 1,009 / 430 / 15,283 |
+
+- `sample_id` is unique only inside one dataset (Claude and Gemini both wrote `Mbpp/6`), so a Sample is
+  keyed by `dataset:sample_id`.
+- `right_reason` comes from the manual grading in `docs/right_reason_review.md` (right / partial / wrong),
+  parsed from its tables; a grade that does not land on a `BUG` call stops the build.
+- `embedding` is a structural code vector with no model and no key: AST node types, identifiers and
+  parent>child node pairs, feature-hashed into 256 dimensions (vector index `sample_embedding`).
+- Smoke runs, the repeatability run and calls that ended in an error are left out.
+
+### Setup and run
+
+```powershell
+pip install -r requirements.txt                          # includes relate-db
+python -m reviewbench graph build                        # rebuilds reviewbench.rl (optional: it is committed)
+python -m reviewbench route path\to\file.py              # recommend reviewer + prompt, no API key
+python -m reviewbench route path\to\file.py --json       # the same, machine-readable
+python -m reviewbench route-backtest --min-calls 10 --prior-weights 0,50
+python -m reviewbench graph context data/samples_v2.jsonl   # per-sample notes for prompt graphctx_v1
+```
+
+Query the store directly with the Relate CLI (a separate binary, not installed by pip:
+`powershell -ExecutionPolicy ByPass -c "irm https://relatedb.ai/install.ps1 | iex"`, then open a new shell):
+
+```powershell
+relate query --database reviewbench.rl --mode table "MATCH (v:Reviewer)-[r:REVIEWED {prompt: 'neutral'}]->(s:Sample {is_buggy: false}) RETURN v.name AS reviewer, count(*) AS n, round(100.0 * sum(CASE WHEN r.verdict = 'BUG' THEN 1 ELSE 0 END) / count(*), 1) AS false_alarm_pct ORDER BY false_alarm_pct DESC"
+```
+
+| reviewer (neutral prompt) | correct samples reviewed | false alarms |
+|---|---|---|
+| Qwen 3.5 9B (`ollama`) | 948 | 42.1% |
+| Gemini 3.5 Flash-Lite | 579 | 29.7% |
+| Gemini 3.8 Flash | 579 | 18.1% |
+| Claude Sonnet 5.5 | 579 | 12.3% |
+| Gemini 4 Argon | 579 | 8.8% |
+
+(Qwen's neutral prompt also ran again in the persona batches, so it has more calls.) Missed real bugs in
+Gemini's own code (`adjudication: 'gemini_bug'`, 10 samples, neutral prompt): Gemini Flash and Argon miss 6,
+Claude 4, Flash-Lite and Qwen 3; counting only catches graded `right`, Claude leads with 5.
+
+### `route`: which reviewer for this code?
+
+1. Vector search (`db.index.vector.queryNodes`) ranks every task by its most similar sample.
+2. Graph hops `Sample -> Task -> Sample <- REVIEWED - Reviewer` collect every past verdict on those tasks.
+3. Each reviewer × prompt candidate is scored on its own nearest tasks, until it has at least 10 buggy and
+   10 correct calls (adversarial and persona prompts ran on fewer datasets, so a fixed neighbourhood would
+   leave them with almost no data).
+4. Ranking uses F1 shrunk toward the candidate's global rates (50 pseudo calls), so a few lucky local calls
+   cannot win; within 0.02 of the best F1 the cheapest candidate wins, as in `review`.
+
+It prints the recommendation, the candidates on their nearest tasks, the most similar tasks and the bugs
+injected into them.
+
+**Does it help? Leave-one-task-out backtest** (`route-backtest`): for each of the 493 tasks, route runs on
+the graph without that task and is compared with the global pick (the best neutral reviewer, replaced by
+another reviewer × prompt only if that one is more than 0.02 better on the samples both reviewed). Both picks
+are scored on the held-out task's samples that both reviewed.
+
+| picker | F1 | catch | false alarm | $/call |
+|---|---|---|---|---|
+| route, no shrinkage | 0.789 | 79.3% | 14.9% | 0.0036 |
+| global pick (same samples) | 0.799 | 77.4% | 11.1% | 0.0064 |
+| route, shrinkage w=50 (default) | 0.838 | 83.1% | 9.2% | 0.0032 |
+| global pick (same samples) | 0.825 | 82.8% | 10.7% | 0.0064 |
+
+With shrinkage, route matches the global pick at half the cost per call. The quality difference is not
+significant: exact McNemar on the same samples, catch 9 vs 8 discordant pairs, false alarm 5 vs 12
+(p = 0.14 before, 1.0 after Holm adjustment over the 9 settings tried). The defaults (`min_calls` 10,
+`prior_weight` 50, in `config.yaml`) were chosen on this backtest; every setting with shrinkage gave the
+same picture. Cost per call is the logged API list-price equivalent.
+
+An earlier version of this backtest compared the two picks on different samples of the same task and
+concluded that route was worse; scoring both on the same samples (as every comparison in this project does)
+reversed that.
+
+### Graph context in the prompt (`graphctx_v1`)
+
+`graph context` writes a copy of a samples file with a short note per sample, built from the graph: the bug
+types and injected changes of the 3 most similar mutants of other tasks, and 2 explanations that caught a
+real bug in similar code for the right reason (`line_hit` or `right_reason = 'right'`). The sample's own
+task is always excluded. Prompt `graphctx_v1` is `neutral_v1` plus this note, so the note is the only
+difference.
+
+Result on `samples_v2` (67 buggy + 67 correct; both prompts in the same batch; runs `graphctx-v2` and
+`graphctx-lite-v2`):
+
+| reviewer / prompt | catch | localization | false alarm | F1 | $/call |
+|---|---|---|---|---|---|
+| Claude Sonnet 5.5 / `graphctx_v1` | 91.0% (61/67) | 96.7% (59/61) | 17.9% (12/67) | 0.871 | 0.0073 |
+| Claude Sonnet 5.5 / `neutral_v1` | 89.6% (60/67) | 88.3% (53/60) | 22.4% (15/67) | 0.845 | 0.0062 |
+| Gemini 3.5 Flash-Lite / `graphctx_v1` | 85.1% (57/67) | 89.5% (51/57) | 31.3% (21/67) | 0.786 | 0.0003 |
+| Gemini 3.5 Flash-Lite / `neutral_v1` | 92.5% (62/67) | 87.1% (54/62) | 43.3% (29/67) | 0.785 | 0.0003 |
+
+Exact McNemar on the same samples (`graphctx` only / `neutral` only), Holm-adjusted over these 4 tests:
+
+| reviewer | catch | p (Holm) | false alarm | p (Holm) |
+|---|---|---|---|---|
+| Claude Sonnet 5.5 | 3 / 2 | 1.0 | 2 / 5 | 0.91 |
+| Gemini 3.5 Flash-Lite | 1 / 6 | 0.38 | 1 / 9 | 0.086 |
+
+No difference is significant. Both reviewers raise fewer false alarms with the graph note; Flash-Lite also
+misses more bugs, so its F1 does not move (the note makes it more cautious, it does not make it better).
+Flash-Lite's drop in false alarms is not run-to-run noise: its earlier `neutral_v1` run on the same samples
+(`samples-v2`) flagged 44.8%. Claude's localization gain (7 vs 1 samples with the line found only by one
+prompt, p = 0.07 unadjusted) is within its run-to-run spread (93.4% in `samples-v2`). The note costs about
+230 more input tokens per call. Gemini Flash and Argon were not run (credit).
+
 ## Known limitations
 
 - Injected bugs are small and synthetic; HumanEval functions are short.
@@ -231,7 +368,11 @@ reviewbench/
   report.py     report.md + plots
   figures.py    cross-run README figures (writer x reviewer, persona effect, samples_v3)
   review.py     review command: rank reviewers by benchmark F1, pick the best available
-prompts/        neutral_v1, adversarial_v1, edgecases_v1, writer_v1, writer_mbpp_v1
+  graph.py      graph build: data, runs and manual reviews into the Relate store, code embedding
+  route.py      route command and its leave-one-task-out backtest
+  graphctx.py   graph context notes for prompt graphctx_v1
+reviewbench.rl  the Relate store (single file, rebuilt by `graph build`)
+prompts/        neutral_v1, adversarial_v1, edgecases_v1, graphctx_v1, writer_v1, writer_mbpp_v1
   personas/     7 persona system prompts (MIT, sources in each file header) + LICENSES.md
 docs/           results.md (full result tables), manual reviews (adjudication, right-reason grading), images
 config.yaml     models, prices, budgets, concurrency

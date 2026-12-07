@@ -129,3 +129,7 @@ natural_mbpp_gemini:     # python -m reviewbench build-natural --source mbpp-gem
     concurrency: 2
     max_cost_usd: 1.0         # writer budget across resumes (sum of cached cost_usd)
     prompt: writer_mbpp_v1    # same writer prompt as Claude got
+
+route:                   # python -m reviewbench route <file> (graph layer, see reviewbench/route.py)
+  min_calls: 10          # a candidate needs this many buggy and correct calls on its most similar tasks
+  prior_weight: 50       # shrinkage: pseudo calls at the candidate's global rates (route-backtest)

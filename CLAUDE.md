@@ -1,5 +1,7 @@
 # CLAUDE.md — review-bench
 
+Hackathon işlerinde önce HACKATHON.md'yi oku; tarih ve kuralları ilgili Devpost sayfasından doğrula.
+
 ## What this project is
 A benchmark that measures **how well LLMs review code written by another (or the same) LLM**.
 Many "second opinion" tools exist (crossreview, consult-llm, codex-skill, second-opinion). None of them

@@ -8,3 +8,6 @@ results/*.log
 results/*.sh
 results/smoke-*/
 CLAUDE.local.md
+
+# personal hackathon notes (not published)
+HACKATHON.md

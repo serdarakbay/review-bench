@@ -385,5 +385,145 @@ def review(
     console.print(f"[dim]{result.latency_s:.1f}s{cost}[/]")
 
 
+graph_app = typer.Typer(no_args_is_help=True, help="Graph layer: samples, writers and reviewer calls in Relate.")
+app.add_typer(graph_app, name="graph")
+
+
+@graph_app.command("build")
+def graph_build(
+    out: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store file (rebuilt from scratch)."),
+) -> None:
+    """Read data/, results/ and docs/ and write the whole graph to one Relate store."""
+    import relate
+
+    from reviewbench.graph import build
+
+    out.unlink(missing_ok=True)  # derived file: always rebuilt from the published data
+    db = relate.connect(str(out))
+    try:
+        counts = build(db)
+    finally:
+        db.close()
+    table = Table(title=f"{out.name}")
+    table.add_column("label / type")
+    table.add_column("count", justify="right")
+    for name, n in counts.items():
+        table.add_row(name, str(n))
+    console.print(table)
+
+
+@graph_app.command("context")
+def graph_context_cmd(
+    samples: Path = typer.Argument(..., exists=True, dir_okay=False, help="Samples JSONL, e.g. data/samples_v2.jsonl."),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing output file."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Write <samples>_graphctx_v1.jsonl: each sample plus the graph note for prompt graphctx_v1."""
+    import relate
+
+    from reviewbench.graphctx import add_context
+
+    out = samples.with_name(f"{samples.stem}_graphctx_v1.jsonl")
+    if out.exists() and not force:
+        console.print(f"[red]{out} already exists.[/] Use --force to overwrite.")
+        raise typer.Exit(1)
+    db = relate.connect(str(store))
+    try:
+        rows = add_context(db, samples, out)
+    finally:
+        db.close()
+    empty = sum(not r["context"] for r in rows)
+    console.print(f"wrote {out} ({len(rows)} samples, {empty} without context)")
+
+
+@app.command("route-backtest")
+def route_backtest(
+    min_calls: str = typer.Option("10,20,40", help="Comma-separated min_calls values to compare."),
+    prior_weights: str = typer.Option("0", help="Comma-separated shrinkage weights (pseudo calls at global rates)."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Leave-one-task-out: route picks vs one global best candidate, scored on each held-out task's real calls."""
+    import relate
+
+    from reviewbench.route import backtest
+
+    settings = [(int(m), float(w)) for m in min_calls.split(",") for w in prior_weights.split(",")]
+    db = relate.connect(str(store))
+    try:
+        res = backtest(db, settings, load_config()["review"].get("f1_tolerance", 0.0))
+    finally:
+        db.close()
+    table = Table(title="route backtest: leave-one-task-out; route and global picks scored on the same samples")
+    for col in ("setting", "route F1", "global F1", "route catch / FA", "global catch / FA", "buggy/correct",
+                "tasks", "picks differ", "route $/call", "global $/call", "p catch", "p FA"):
+        table.add_column(col, justify="left" if col == "setting" else "right")
+    for (m, w), s in res.items():
+        r, g = s["route"], s["global"]
+        table.add_row(f"min_calls={m} w={w:g}", f"{r['f1']:.3f}", f"{g['f1']:.3f}",
+                      f"{r['catch_rate']:.1%} / {r['false_alarm_rate']:.1%}",
+                      f"{g['catch_rate']:.1%} / {g['false_alarm_rate']:.1%}", f"{r['n_buggy']}/{r['n_correct']}",
+                      str(r["tasks"]), str(r["differs_from_global"]), f"{r['usd_per_call']:.4f}",
+                      f"{g['usd_per_call']:.4f}", f"{s['p_holm']['catch']:.3f}", f"{s['p_holm']['false_alarm']:.3f}")
+    console.print(table)
+    console.print("[dim]p: exact McNemar on samples with one call per pick (route only vs global only), "
+                  "Holm-adjusted over all settings and both metrics.[/]")
+
+
+@app.command("route")
+def route_cmd(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, help="Python file to route."),
+    k: int = typer.Option(10, help="Similar tasks to show (bug types are counted over these)."),
+    as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Recommend a reviewer + prompt for a file from similar benchmark tasks (no API key needed)."""
+    import json
+
+    import relate
+
+    from reviewbench.route import route
+
+    if not store.exists():
+        console.print(f"[red]{store} not found.[/] Run: python -m reviewbench graph build")
+        raise typer.Exit(1)
+    code = file.read_text(encoding="utf-8")
+    db = relate.connect(str(store))
+    try:
+        cfg = load_config()
+        result = route(db, code, k_tasks=k, min_calls=cfg["route"]["min_calls"],
+                       prior_weight=cfg["route"]["prior_weight"],
+                       f1_tolerance=cfg["review"].get("f1_tolerance", 0.0))
+    except SyntaxError as e:
+        console.print(f"[red]{file} is not valid Python:[/] {e}")
+        raise typer.Exit(1)
+    finally:
+        db.close()
+
+    if as_json:
+        print(json.dumps(result, indent=2))
+        return
+    rec = result["recommendation"]
+    if rec:
+        console.print(f"[bold]Recommended:[/] {rec['reviewer']} with prompt {rec['prompt']}  [dim]({rec['reason']})[/]")
+    else:
+        console.print("[yellow]No candidate has enough calls on similar tasks.[/]")
+
+    table = Table(title="Candidates on their most similar tasks (top 10; F1 shrunk toward global rates, "
+                        "catch and false alarm local)")
+    table.add_column("reviewer/prompt", no_wrap=True)
+    for col in ("F1 (shrunk)", "catch", "false alarm", "buggy/correct", "tasks", "similarity", "$/call"):
+        table.add_column(col, justify="right")
+    for c in result["candidates"][:10]:
+        table.add_row(c["reviewer"], f"{c['f1']:.2f}", f"{c['catch_rate']:.0%}", f"{c['false_alarm_rate']:.0%}",
+                      f"{c['n_buggy']}/{c['n_correct']}", str(c["n_tasks"]), f"{c['mean_similarity']:.3f}",
+                      f"{c['usd_per_call']:.4f}")
+    console.print(table)
+    console.print("[bold]Most similar tasks:[/] " + ", ".join(
+        f"{n['task']} ({n['similarity']:.3f})" for n in result["neighbours"]))
+    if result["bug_types"]:
+        console.print("[bold]Bugs injected into those tasks:[/] " + ", ".join(
+            f"{t} {n}" for t, n in result["bug_types"].items()))
+
+
 if __name__ == "__main__":
     app()

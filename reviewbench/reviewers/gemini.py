@@ -48,10 +48,10 @@ class GeminiReviewer:
         system = getattr(self.prompt, "system", None)  # persona variants; None for the writer and neutral
         return types.GenerateContentConfig(temperature=0, thinking_config=thinking, system_instruction=system)
 
-    def review(self, task_prompt: str, code: str) -> ReviewResult:
+    def review(self, task_prompt: str, code: str, context: str = "") -> ReviewResult:
         start = time.perf_counter()
         resp = self.client().models.generate_content(
-            model=self.model, contents=self.prompt.render(task_prompt, code), config=self.config()
+            model=self.model, contents=self.prompt.render(task_prompt, code, context), config=self.config()
         )
         latency = time.perf_counter() - start
 

@@ -99,8 +99,8 @@ class ClaudeReviewer:
     def command(self) -> list[str]:
         return claude_command(self.exe, self.model, self.effort, self.prompt.system)
 
-    def review(self, task_prompt: str, code: str) -> ReviewResult:
-        data, latency = call_claude(self.command(), self.prompt.render(task_prompt, code), self.timeout_s)
+    def review(self, task_prompt: str, code: str, context: str = "") -> ReviewResult:
+        data, latency = call_claude(self.command(), self.prompt.render(task_prompt, code, context), self.timeout_s)
         raw = data.get("result") or ""
         u = data.get("usage", {})
         input_tokens, thinking_tokens = usage_tokens(u)

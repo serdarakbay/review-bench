@@ -29,7 +29,8 @@ class Reviewer(Protocol):
     name: str
     model: str
 
-    def review(self, task_prompt: str, code: str) -> ReviewResult: ...
+    def review(self, task_prompt: str, code: str, context: str = "") -> ReviewResult: ...
+    # context: per-sample text for prompts with a {context} slot (graphctx_v1); other prompts ignore it
 
 
 PERSONA_PREFIX = "persona-"
@@ -60,11 +61,11 @@ class Prompt:
             return cls(name, version, base, persona)
         return cls(name, version, (prompts_dir / f"{key}.txt").read_text(encoding="utf-8"))
 
-    def render(self, task_prompt: str, code: str) -> str:
+    def render(self, task_prompt: str, code: str, context: str = "") -> str:
         # str.replace, not str.format: the template contains literal JSON braces.
         return self.template.replace("{task_prompt}", task_prompt.strip("\n")).replace(
             "{code}", number_lines(code)
-        )
+        ).replace("{context}", context.strip("\n"))
 
 
 def persona_text(raw: str) -> str:

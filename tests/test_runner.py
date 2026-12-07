@@ -22,7 +22,7 @@ class FakeReviewer:
         self.calls = []
         self.fail_on = set(fail_on)
 
-    def review(self, task_prompt, code):
+    def review(self, task_prompt, code, context=""):
         self.calls.append(code)
         if len(self.calls) in self.fail_on:
             raise ValueError("boom")  # not retryable -> logged as error
@@ -71,7 +71,7 @@ class Flaky:
         self.errors = list(errors)
         self.calls = 0
 
-    def review(self, task_prompt, code):
+    def review(self, task_prompt, code, context=""):
         self.calls += 1
         if self.errors:
             raise self.errors.pop(0)
@@ -140,7 +140,7 @@ class Paid:
         self.cost, self.max_cost_usd = cost, cap
         self.calls = 0
 
-    def review(self, task_prompt, code):
+    def review(self, task_prompt, code, context=""):
         self.calls += 1
         return ReviewResult("OK", None, "", "{}", 0.1, cost_usd=self.cost)
 
@@ -185,7 +185,7 @@ class Slow:
         self.prompt = Prompt(prompt_name, "v1", "")
         self.state = state
 
-    def review(self, task_prompt, code):
+    def review(self, task_prompt, code, context=""):
         with self.state["lock"]:
             self.state["active"] += 1
             self.state["max"] = max(self.state["max"], self.state["active"])
