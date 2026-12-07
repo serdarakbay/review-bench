@@ -86,8 +86,10 @@ def rank_candidates(rows: list[dict], min_calls: int, prior: dict[str, dict] | N
 
 
 def route(db, code: str, k_tasks: int = 10, min_calls: int = 10, prior_weight: float = 50.0,
-          f1_tolerance: float = 0.02) -> dict:
-    """Recommendation, candidates on their nearest tasks, the k most similar tasks and their injected bug types."""
+          f1_tolerance: float = 0.02, available: list[str] | None = None) -> dict:
+    """Recommendation, candidates on their nearest tasks, the k most similar tasks and their injected bug types.
+
+    `available`: reviewer names that can run now; the recommendation is picked among them only (None = all)."""
     n_samples = db.execute("MATCH (s:Sample) RETURN count(s) AS n").single()["n"]
     rows = list(db.execute(NEIGHBOURHOOD, {"n": n_samples, "vector": embed(code)}))
     rows.sort(key=lambda r: (-r["sim"], r["task"]))
@@ -100,11 +102,14 @@ def route(db, code: str, k_tasks: int = 10, min_calls: int = 10, prior_weight: f
     neighbours = [{"task": t, "similarity": s} for t, s in list(seen.items())[:k_tasks]]
     bug_types = Counter({r["bug_type"]: r["n"] for r in db.execute(BUG_TYPES, {"tasks": [n["task"] for n in neighbours]})})
 
-    picked = pick_reviewer(candidates, [c["reviewer"] for c in candidates], [], f1_tolerance)
+    def can_run(candidate: str) -> bool:
+        return available is None or candidate.split("/", 1)[0] in available
+
+    picked = pick_reviewer(candidates, [c["reviewer"] for c in candidates if can_run(c["reviewer"])], [], f1_tolerance)
     if picked:
         picked = picked[0], f"on its most similar tasks: {picked[1]}"
     else:
-        picked = paired_pick(totals, _paired(db), f1_tolerance)
+        picked = paired_pick({n: t for n, t in totals.items() if can_run(n)}, _paired(db), f1_tolerance)
     recommendation = None
     if picked:
         name, reason = picked

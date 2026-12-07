@@ -236,6 +236,8 @@ pip install -r requirements.txt                          # includes relate-db
 python -m reviewbench graph build                        # rebuilds reviewbench.rl (optional: it is committed)
 python -m reviewbench route path\to\file.py              # recommend reviewer + prompt, no API key
 python -m reviewbench route path\to\file.py --json       # the same, machine-readable
+python -m reviewbench route path\to\file.py --review     # then review the file with the pick (needs its key/CLI)
+python -m reviewbench route path\to\file.py --review --context   # ...with the graph note in the prompt
 python -m reviewbench route-backtest --min-calls 10 --prior-weights 0,50
 python -m reviewbench graph context data/samples_v2.jsonl   # per-sample notes for prompt graphctx_v1
 ```
@@ -271,6 +273,11 @@ Claude 4, Flash-Lite and Qwen 3; counting only catches graded `right`, Claude le
 
 It prints the recommendation, the candidates on their nearest tasks, the most similar tasks and the bugs
 injected into them.
+
+With `--review` it then reviews the file: reviewers that cannot run here (no key, no CLI, Ollama not running)
+are skipped and the pick is made among the rest by the same rule. `--context` adds the graph note of
+`graphctx_v1` (below) to the chosen prompt, after the code; its effect was measured only with `neutral_v1`
+and was not significant, so it is off by default.
 
 **Does it help? Leave-one-task-out backtest** (`route-backtest`): for each of the 493 tasks, route runs on
 the graph without that task and is compared with the global pick (the best neutral reviewer, replaced by

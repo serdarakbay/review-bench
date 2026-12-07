@@ -8,9 +8,13 @@ excluded, so no answer leaks in), then two graph reads build a short note:
 """
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from reviewbench.graph import embed
+from reviewbench.reviewers.base import Prompt
+
+CODE_SLOT = "{code}\n\n"
 
 PATTERNS = """
 CALL db.index.vector.queryNodes('sample_embedding', $n, $vector) YIELD node, score
@@ -46,6 +50,19 @@ def graph_context(db, code: str, exclude_task: str, n_patterns: int = 3, n_catch
         lines.append("How reviewers found real bugs in similar functions:")
         lines += [f"- {c['explanation'].strip()}" for c in catches]
     return "\n".join(lines)
+
+
+def with_context(prompt: Prompt) -> Prompt:
+    """`prompt` with the graphctx_v1 note block inserted after the code, where graphctx_v1 has it.
+
+    For neutral_v1 (and personas, whose user prompt is neutral_v1) this gives graphctx_v1 exactly; the note was
+    measured only there, other prompts get the same block in the same place."""
+    ctx = Prompt.load("graphctx_v1").template
+    note = ctx[ctx.index(CODE_SLOT) + len(CODE_SLOT):ctx.index("{context}\n\n") + len("{context}\n\n")]
+    if CODE_SLOT not in prompt.template or "{context}" in prompt.template:
+        raise ValueError(f"cannot add the graph note to prompt {prompt.name}_{prompt.version}")
+    return replace(prompt, name=f"{prompt.name}+graphctx",
+                   template=prompt.template.replace(CODE_SLOT, CODE_SLOT + note, 1))
 
 
 def add_context(db, samples_path: Path, out_path: Path) -> list[dict]:

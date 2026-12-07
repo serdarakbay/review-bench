@@ -316,7 +316,7 @@ def review(
     from reviewbench.report import load_calls
     from reviewbench.review import NO_TASK, pick_reviewer, rank_reviewers
     from reviewbench.reviewers import build_reviewer
-    from reviewbench.reviewers.base import PARSE_ERROR, Prompt
+    from reviewbench.reviewers.base import Prompt
 
     cfg = load_config()
     rcfg = cfg["review"]
@@ -364,9 +364,15 @@ def review(
         chosen, reason = built[picked[0]], picked[1]
 
     console.print(f"reviewer {chosen.name}/{chosen.model}, prompt {key} ({reason})")
-    code = file.read_text(encoding="utf-8")
+    _review_and_print(chosen, task or NO_TASK, file.read_text(encoding="utf-8"))
+
+
+def _review_and_print(chosen, task: str, code: str, context: str = "") -> None:
+    """Run one review and print verdict, the reported line, explanation, latency and cost."""
+    from reviewbench.reviewers.base import PARSE_ERROR
+
     try:
-        result = chosen.review(task or NO_TASK, code)
+        result = chosen.review(task, code, context)
     except Exception as e:  # network, quota, CLI failure: report, do not crash with a traceback
         console.print(f"[red]review failed:[/] {type(e).__name__}: {e}")
         raise typer.Exit(1)
@@ -427,7 +433,7 @@ def graph_context_cmd(
     if out.exists() and not force:
         console.print(f"[red]{out} already exists.[/] Use --force to overwrite.")
         raise typer.Exit(1)
-    db = relate.connect(str(store))
+    db = relate.connect(str(store), read_only=True)
     try:
         rows = add_context(db, samples, out)
     finally:
@@ -448,7 +454,7 @@ def route_backtest(
     from reviewbench.route import backtest
 
     settings = [(int(m), float(w)) for m in min_calls.split(",") for w in prior_weights.split(",")]
-    db = relate.connect(str(store))
+    db = relate.connect(str(store), read_only=True)
     try:
         res = backtest(db, settings, load_config()["review"].get("f1_tolerance", 0.0))
     finally:
@@ -474,25 +480,47 @@ def route_cmd(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, help="Python file to route."),
     k: int = typer.Option(10, help="Similar tasks to show (bug types are counted over these)."),
     as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
+    do_review: bool = typer.Option(False, "--review", help="Then review the file with the recommended reviewer "
+                                   "+ prompt (needs that reviewer's key or CLI; unavailable ones are skipped)."),
+    context: bool = typer.Option(False, "--context", help="Show the graph note on similar code; with --review, "
+                                 "also add it to the prompt (measured effect: not significant, see README)."),
+    task: str = typer.Option("", help="With --review: what the code should do (default: inferred from the code)."),
     store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
 ) -> None:
-    """Recommend a reviewer + prompt for a file from similar benchmark tasks (no API key needed)."""
+    """Recommend a reviewer + prompt for a file from similar benchmark tasks (no API key needed); --review runs it."""
     import json
 
     import relate
 
+    from reviewbench.graphctx import graph_context, with_context
+    from reviewbench.review import NO_TASK
+    from reviewbench.reviewers import build_reviewer
+    from reviewbench.reviewers.base import Prompt
     from reviewbench.route import route
 
+    if as_json and do_review:
+        console.print("[red]--json and --review cannot be combined.[/]")
+        raise typer.Exit(1)
     if not store.exists():
         console.print(f"[red]{store} not found.[/] Run: python -m reviewbench graph build")
         raise typer.Exit(1)
+    cfg = load_config()
+    available = None
+    if do_review:  # availability does not depend on the prompt
+        available = []
+        for name in cfg["reviewers"]:
+            ok, why = build_reviewer(name, cfg, Prompt.load("neutral_v1")).is_available()
+            if ok:
+                available.append(name)
+            else:
+                console.print(f"[yellow]skip {name}:[/] {why}")
     code = file.read_text(encoding="utf-8")
-    db = relate.connect(str(store))
+    db = relate.connect(str(store), read_only=True)
     try:
-        cfg = load_config()
         result = route(db, code, k_tasks=k, min_calls=cfg["route"]["min_calls"],
                        prior_weight=cfg["route"]["prior_weight"],
-                       f1_tolerance=cfg["review"].get("f1_tolerance", 0.0))
+                       f1_tolerance=cfg["review"].get("f1_tolerance", 0.0), available=available)
+        note = graph_context(db, code, exclude_task="") if context else ""
     except SyntaxError as e:
         console.print(f"[red]{file} is not valid Python:[/] {e}")
         raise typer.Exit(1)
@@ -500,29 +528,47 @@ def route_cmd(
         db.close()
 
     if as_json:
-        print(json.dumps(result, indent=2))
+        print(json.dumps({**result, "context": note} if context else result, indent=2))
         return
     rec = result["recommendation"]
     if rec:
         console.print(f"[bold]Recommended:[/] {rec['reviewer']} with prompt {rec['prompt']}  [dim]({rec['reason']})[/]")
+    elif do_review:
+        console.print("[red]No available reviewer has benchmark results.[/]")
     else:
         console.print("[yellow]No candidate has enough calls on similar tasks.[/]")
 
     table = Table(title="Candidates on their most similar tasks (top 10; F1 shrunk toward global rates, "
                         "catch and false alarm local)")
     table.add_column("reviewer/prompt", no_wrap=True)
-    for col in ("F1 (shrunk)", "catch", "false alarm", "buggy/correct", "tasks", "similarity", "$/call"):
+    for col in ("F1 (shrunk)", "catch", "false alarm", "buggy/correct", "tasks", "similarity", "$/call") + (
+            ("available",) if available is not None else ()):
         table.add_column(col, justify="right")
     for c in result["candidates"][:10]:
+        avail = () if available is None else ("yes" if c["reviewer"].split("/", 1)[0] in available else "no",)
         table.add_row(c["reviewer"], f"{c['f1']:.2f}", f"{c['catch_rate']:.0%}", f"{c['false_alarm_rate']:.0%}",
                       f"{c['n_buggy']}/{c['n_correct']}", str(c["n_tasks"]), f"{c['mean_similarity']:.3f}",
-                      f"{c['usd_per_call']:.4f}")
+                      f"{c['usd_per_call']:.4f}", *avail)
     console.print(table)
     console.print("[bold]Most similar tasks:[/] " + ", ".join(
         f"{n['task']} ({n['similarity']:.3f})" for n in result["neighbours"]))
     if result["bug_types"]:
         console.print("[bold]Bugs injected into those tasks:[/] " + ", ".join(
             f"{t} {n}" for t, n in result["bug_types"].items()))
+    if note:
+        console.print("[bold]Graph note on similar code:[/]")
+        console.print(note, markup=False, highlight=False)
+    if not (do_review and rec):
+        if do_review:
+            raise typer.Exit(1)
+        return
+
+    p = Prompt.load(f"{rec['prompt']}_v1")  # every prompt in the graph is version v1
+    if note:
+        p = with_context(p)
+    chosen = build_reviewer(rec["reviewer"], cfg, p)
+    console.print(f"\n[bold]Review[/] with {chosen.name}/{chosen.model}, prompt {p.name}_{p.version}")
+    _review_and_print(chosen, task or NO_TASK, code, note)
 
 
 if __name__ == "__main__":

@@ -52,3 +52,27 @@ def test_paired_pick_compares_only_on_shared_samples():
     name, reason = paired_pick(totals, paired, 0.02)
     assert name == "x/adversarial" and "both reviewed" in reason
     assert paired_pick(totals, paired, 0.02, exclude_task="T1")[0] == "a/neutral"  # held-out task removed
+
+
+def test_route_picks_only_among_available_reviewers(tmp_path):
+    import relate
+
+    from reviewbench.graph import build
+    from reviewbench.route import route
+    from tests.test_graph import _call, _sample, _write_jsonl
+
+    code = "def f(xs):\n    return sum(xs)\n"
+    _write_jsonl(tmp_path / "data/samples_v1.jsonl", [
+        {**_sample("HumanEval/0#correct", False), "code": code},
+        {**_sample("HumanEval/0#off_by_one", True, "off_by_one", 2), "code": code}])
+    good = [_call("HumanEval/0#correct", False, "OK"), _call("HumanEval/0#off_by_one", True, "BUG", 2, 2)]
+    weak = [dict(c, reviewer="gemini", model="flash") for c in
+            (_call("HumanEval/0#correct", False, "BUG"), _call("HumanEval/0#off_by_one", True, "BUG", 2, 2))]
+    _write_jsonl(tmp_path / "results/ollama-full-v1/calls.jsonl", good)
+    _write_jsonl(tmp_path / "results/gemini-full-v1/calls.jsonl", weak)
+    db = relate.connect(":memory:")
+    build(db, tmp_path)
+    kw = {"min_calls": 1, "prior_weight": 0.0}
+    assert route(db, code, **kw)["recommendation"]["reviewer"] == "ollama"
+    assert route(db, code, available=["gemini"], **kw)["recommendation"]["reviewer"] == "gemini"
+    assert route(db, code, available=[], **kw)["recommendation"] is None

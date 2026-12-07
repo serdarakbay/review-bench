@@ -34,3 +34,16 @@ def test_graphctx_prompt_is_neutral_plus_context():
     assert neutral.render("Sum a list.", "x = 1\n", "- ignored") == neutral.render("Sum a list.", "x = 1\n")
     assert rendered.replace(rendered[rendered.index("Notes from"):rendered.index("Review this code")], "") \
         == neutral.render("Sum a list.", "x = 1\n")
+
+
+def test_with_context_turns_neutral_into_graphctx_and_keeps_other_prompts_intact():
+    from reviewbench.graphctx import with_context
+
+    assert with_context(Prompt.load("neutral_v1")).template == Prompt.load("graphctx_v1").template
+    adv = with_context(Prompt.load("adversarial_v1"))
+    assert adv.name == "adversarial+graphctx"
+    assert adv.render("t", "x = 1\n", "").count("Notes from") == 1
+    assert adv.template.replace(adv.template[adv.template.index("Notes from"):adv.template.index("This code may")], "") \
+        == Prompt.load("adversarial_v1").template
+    persona = with_context(Prompt.load("persona-agency-code-reviewer_v1"))
+    assert persona.system == Prompt.load("persona-agency-code-reviewer_v1").system
