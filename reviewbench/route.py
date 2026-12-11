@@ -80,6 +80,7 @@ def rank_candidates(rows: list[dict], min_calls: int, prior: dict[str, dict] | N
             "catch_rate": a["tp"] / buggy, "false_alarm_rate": a["fp"] / correct,
             "n": buggy + correct, "n_buggy": buggy, "n_correct": correct, "n_tasks": len(a["tasks"]),
             "mean_similarity": sum(a["sims"]) / len(a["sims"]), "usd_per_call": a["cost"] / (buggy + correct),
+            "tasks": [{"task": t, "similarity": s} for t, s in zip(a["tasks"], a["sims"])],
         })
     candidates = [c for c in candidates if c["f1"] is not None]
     return sorted(candidates, key=lambda c: (-c["f1"], c["false_alarm_rate"], c["reviewer"]))
@@ -114,7 +115,8 @@ def route(db, code: str, k_tasks: int = 10, min_calls: int = 10, prior_weight: f
     if picked:
         name, reason = picked
         reviewer, prompt = name.split("/", 1)
-        recommendation = {"reviewer": reviewer, "prompt": prompt, "reason": reason}
+        evidence = next((c["tasks"] for c in candidates if c["reviewer"] == name), [])  # [] after the fallback
+        recommendation = {"reviewer": reviewer, "prompt": prompt, "reason": reason, "tasks": evidence}
     return {"recommendation": recommendation, "candidates": candidates, "neighbours": neighbours,
             "bug_types": dict(bug_types.most_common())}
 

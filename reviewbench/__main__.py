@@ -485,6 +485,8 @@ def route_cmd(
     context: bool = typer.Option(False, "--context", help="Show the graph note on similar code; with --review, "
                                  "also add it to the prompt (measured effect: not significant, see README)."),
     task: str = typer.Option("", help="With --review: what the code should do (default: inferred from the code)."),
+    html: Path = typer.Option(None, "--html", help="Also write the decision as an interactive graph to this HTML "
+                              "file (needs neo4j-viz)."),
     store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
 ) -> None:
     """Recommend a reviewer + prompt for a file from similar benchmark tasks (no API key needed); --review runs it."""
@@ -521,6 +523,10 @@ def route_cmd(
                        prior_weight=cfg["route"]["prior_weight"],
                        f1_tolerance=cfg["review"].get("f1_tolerance", 0.0), available=available)
         note = graph_context(db, code, exclude_task="") if context else ""
+        if html and result["recommendation"]:
+            from reviewbench.viz import route_graph, write_html
+
+            write_html(route_graph(db, file.name, result), html)
     except SyntaxError as e:
         console.print(f"[red]{file} is not valid Python:[/] {e}")
         raise typer.Exit(1)
@@ -555,6 +561,8 @@ def route_cmd(
     if result["bug_types"]:
         console.print("[bold]Bugs injected into those tasks:[/] " + ", ".join(
             f"{t} {n}" for t, n in result["bug_types"].items()))
+    if html:
+        console.print(f"[bold]Graph:[/] {html}" if rec else "[yellow]No graph written: no recommendation.[/]")
     if note:
         console.print("[bold]Graph note on similar code:[/]")
         console.print(note, markup=False, highlight=False)
