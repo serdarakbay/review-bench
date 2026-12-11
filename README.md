@@ -208,6 +208,9 @@ py -3.11 -m venv .venv
 pip install -r requirements.txt
 ```
 
+If PowerShell refuses `Activate.ps1` ("running scripts is disabled on this system"), allow scripts for this
+window only and run it again: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.
+
 Optional, per reviewer:
 - **ollama:** install Ollama and run `ollama pull qwen3.5:9b`.
 - **gemini:** put `GEMINI_API_KEY=...` in `.env` (gitignored).
