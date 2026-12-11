@@ -102,7 +102,7 @@ def review_code(code: str, task: str = "", with_graph_note: bool = False) -> dic
 @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
 def search_reviews(query: str, limit: int = 10) -> dict:
     """Fulltext search over the explanations of 15,283 reviewer calls (e.g. "off by one", "empty list"; plain words
-    must all match, AND/OR/NOT in capitals allowed, no quoted phrases or wildcards). Returns the top `limit` matching reviews (reviewer, verdict, code sample, injected bug type,
+    must all match, AND/OR/NOT in capitals allowed, a "quoted phrase" matches adjacent words, no wildcards). Returns the top `limit` matching reviews (reviewer, verdict, code sample, injected bug type,
     whether the verdict was right) and, over all matches, how often each reviewer was right when it said this."""
     import relate
 

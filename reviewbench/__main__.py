@@ -705,8 +705,8 @@ def review_diff(
 
 @app.command("search")
 def search_cmd(
-    query: str = typer.Argument(..., help="Words to find in reviewer explanations (AND/OR allowed, no quoted "
-                                "phrases), e.g. \"off by one\"."),
+    query: str = typer.Argument(..., help="Words to find in reviewer explanations (AND/OR allowed; a quoted "
+                                "phrase matches adjacent words), e.g. \"off by one\"."),
     reviewer: str = typer.Option(None, help="Only this reviewer (e.g. claude, gemini, ollama)."),
     limit: int = typer.Option(10, help="Reviews to show (the per-reviewer table counts all matches)."),
     as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),

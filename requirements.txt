@@ -9,6 +9,6 @@ pytest>=8.0
 google-genai>=3.6
 faker>=40.0         # BigCodeBench tests (samples_v3)
 pyfakefs>=6.3       # BigCodeBench tests (samples_v3)
-relate-db>=1.5    # graph layer (reviewbench graph build)
+relate-db>=1.6    # graph layer (reviewbench graph build; 1.6 for phrase queries in `search`)
 neo4j-viz>=1.14   # route --html (interactive graph of the route decision)
 mcp>=2.3           # python -m reviewbench mcp (tools for coding agents)

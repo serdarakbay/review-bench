@@ -52,9 +52,11 @@ def test_search_finds_feedback_reviews_as_unlabeled(tmp_path):
     assert res["by_reviewer"][0]["unjudged"] == 1
 
 
-def test_search_rejects_phrase_queries_with_a_clear_error(tmp_path):
-    with pytest.raises(ValueError, match="phrase"):
-        search(_graph(tmp_path), '"off by one"')
+def test_search_matches_quoted_phrases_as_adjacent_words(tmp_path):  # Relate >= 1.6 fulltext phrase terms
+    db = _graph(tmp_path)
+    assert len(search(db, '"off by one"')["hits"]) == 2
+    assert search(db, '"one by off"')["hits"] == []
+    assert len(search(db, '"off by one" AND range')["hits"]) == 1
 
 
 def test_search_cli_prints_reviewer_stats_and_rejects_bad_queries(tmp_path):
@@ -69,7 +71,8 @@ def test_search_cli_prints_reviewer_stats_and_rejects_bad_queries(tmp_path):
     out = CliRunner().invoke(app, ["search", "off by one", "--store", str(store)], env={"COLUMNS": "200"})
     assert out.exit_code == 0, out.output
     assert "ollama" in out.output and "Off by one in range" in out.output
-    assert CliRunner().invoke(app, ["search", '"off by one"', "--store", str(store)]).exit_code == 1
+    bad = CliRunner().invoke(app, ["search", "off*", "--store", str(store)])
+    assert bad.exit_code == 1 and "wildcards" in bad.output
 
 
 def test_plain_words_must_all_match_and_explicit_or_still_works(tmp_path):

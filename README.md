@@ -319,6 +319,7 @@ Or build it with Relate's own extension mount (Relate CLI below; run from the re
 `.venv` setup above):
 
 ```powershell
+cd C:\path\to\review-bench          # run both from this folder: the launcher starts .venv from the current folder
 relate extension install reviewbench --from relate-extension
 relate run reviewbench -d my-reviews.rl
 ```
@@ -461,7 +462,8 @@ python -m reviewbench review-diff --base HEAD~1       # working tree against a r
 python -m reviewbench review-diff --no-review         # only the routed reviewer per function: free, no API call
 ```
 
-It prints one row per function (reviewer / prompt, verdict, line in the file, explanation) and exits 1 if any
+It reviews the repository of the current folder, so run it in this checkout (the package is not pip-installed);
+for another repository use `install-hook` below. It prints one row per function (reviewer / prompt, verdict, line in the file, explanation) and exits 1 if any
 function got `BUG`, so it can block a commit. `--max-functions` (default 20) refuses larger changes, since each
 function is one paid call; `--context` adds the graph note to each prompt.
 
@@ -521,7 +523,8 @@ Flash on all 6, Argon on all 5 judged, Qwen on 18 of 23 and Flash-Lite on 3 of 5
 
 Plain words must all match, `and`/`or`/`not` in lower case included (`off by one` finds the 56 explanations
 that say it; the index default, any word, found 3,869); `AND`, `OR`, `NOT` in capitals work as operators.
-Quoted phrases, wildcards and fields are not supported by Relate's fulltext syntax and are refused with a message.
+A quoted phrase (`'"off by one"'`) matches adjacent words (Relate 1.6 fulltext phrase terms). Wildcards, fuzzy terms,
+boosts and fields are refused with a message.
 
 ### `graph insights`: blind spots
 
