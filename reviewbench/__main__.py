@@ -1,5 +1,6 @@
 """CLI entry point: python -m reviewbench <command>. Commands are added step by step."""
 
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -526,6 +527,39 @@ def graph_context_cmd(
         db.close()
     empty = sum(not r["context"] for r in rows)
     console.print(f"wrote {out} ({len(rows)} samples, {empty} without context)")
+
+
+@app.command("install-hook")
+def install_hook(
+    repo: Path = typer.Argument(Path("."), help="The git repository whose commits should be reviewed."),
+    no_review: bool = typer.Option(False, "--no-review", help="Hook only shows the routed reviewer per function "
+                                   "(free, never blocks)."),
+    context: bool = typer.Option(False, "--context", help="Hook adds the graph note to each prompt."),
+) -> None:
+    """Install a git pre-commit hook in REPO that runs `review-diff` on the staged changes (bypass: --no-verify)."""
+    import subprocess
+
+    found = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"], capture_output=True, text=True)
+    if found.returncode != 0:
+        console.print(f"[red]{repo} is not a git repository[/]")
+        raise typer.Exit(1)
+    hooks = Path(found.stdout.strip())
+    hooks = hooks if hooks.is_absolute() else repo / hooks
+    hook = hooks / "pre-commit"
+    if hook.exists():
+        console.print(f"[red]{repo} already has a pre-commit hook ({hook}); add this line to it yourself:[/]")
+    args = " --no-review" * no_review + " --context" * context
+    line = (f'PYTHONPATH="{ROOT.as_posix()}" exec "{Path(sys.executable).as_posix()}" -m reviewbench '
+            f"review-diff{args}")
+    if hook.exists():
+        console.print(line, markup=False, highlight=False)
+        raise typer.Exit(1)
+    hooks.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\n# review-bench: review each staged Python function with the reviewer the graph picks"
+                    " for it.\n# Blocks the commit if a reviewer says BUG; skip once with `git commit --no-verify`.\n"
+                    f"{line}\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    console.print(f"installed {hook}" + ("" if no_review else " (each changed function is one paid review call)"))
 
 
 @app.command("review-diff")

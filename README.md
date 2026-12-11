@@ -440,9 +440,19 @@ python -m reviewbench review-diff --no-review         # only the routed reviewer
 ```
 
 It prints one row per function (reviewer / prompt, verdict, line in the file, explanation) and exits 1 if any
-function got `BUG`, so it can block a commit: put `python -m reviewbench review-diff` in
-`.git/hooks/pre-commit`. `--max-functions` (default 20) refuses larger changes, since each function is one paid
-call; `--context` adds the graph note to each prompt.
+function got `BUG`, so it can block a commit. `--max-functions` (default 20) refuses larger changes, since each
+function is one paid call; `--context` adds the graph note to each prompt.
+
+To run it on every commit of any repository on this machine:
+
+```powershell
+python -m reviewbench install-hook C:\path\to\your\repo               # reviews staged functions, blocks on BUG
+python -m reviewbench install-hook C:\path\to\your\repo --no-review   # free: only the routed reviewer per function
+```
+
+It writes `.git/hooks/pre-commit` (found with `git rev-parse --git-path hooks`), which calls this checkout's
+Python and store by absolute path, so the other repository needs no install. It never overwrites an existing
+hook: it prints the line to add instead. `git commit --no-verify` skips the hook once.
 
 ### Feedback: the graph grows with use
 
