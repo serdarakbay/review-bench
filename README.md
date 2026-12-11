@@ -1,5 +1,63 @@
 # review-bench
 
+**Which LLM should review this code?** review-bench graded 15,283 reviews by 5 LLMs (Claude, three Gemini
+models, a local Qwen) on 1,009 code samples (buggy and correct, the bug known), and stores every review in a Relate graph.
+For new code, the graph finds similar past code and recommends the reviewer that caught bugs there with the
+fewest false alarms, and it remembers the bugs your team confirms.
+
+![route: max_gap.py (orange) linked by vector similarity to its most similar benchmark tasks (purple); the recommended reviewer's verdicts on their samples, green when right and red when wrong](docs/img/route_graph.png)
+
+## For the Relate hackathon jury
+
+**Use case.** Coding agents and developers ask a second LLM to review code, but nobody knows which reviewer
+to trust for which kind of code. A cheap model raises false alarms on correct code; a strong one costs more
+(Gemini Flash-Lite $0.0003 per review here, Claude Sonnet $0.007–0.011). review-bench measured that (the benchmark below), and the graph turns those measurements into a decision
+for code the benchmark never saw: `route` picks a reviewer + prompt, `review-diff` reviews each function a git
+change touches with its own pick, the MCP server gives the same to coding agents, and `feedback` lets the team
+confirm or reject each review so the graph grows with use.
+
+**How it uses Relate.**
+- **Mode: single file** (`reviewbench.rl`, committed, about 20 MB). The graph is derived from the published
+  `data/`, `results/` and `docs/` and rebuilt by one command in about 2 seconds; one file can be committed, inspected
+  without building anything, and copied as a unit. In-memory would vanish with the process; a directory store
+  adds nothing for one writer. Opened from Python, embedded (`import relate`), no server, no API key.
+- **What the graph models:** `(:Writer)-[:WROTE]->(:Sample)-[:SOLVES]->(:Task)`, `(:Sample)-[:HAS_BUG]->(:BugType)`,
+  `(:Reviewer)-[:REVIEWED {verdict, reported_line, line_hit, right_reason, cost_usd, ...}]->(:Sample)`, and a
+  vector index on a structural code embedding of every Sample (details in [Graph layer](#graph-layer-relate)).
+- **Relate features used:** single-file store; embedded Python API; vector index + `db.index.vector.queryNodes`
+  in the same Cypher query as the graph hops (`route`); `UNWIND` batch writes (`graph build`); `MERGE` + live
+  writes into the store after a review (feedback); `read_only` connections for every read; `relate.viz` +
+  `neo4j-viz` for the interactive HTML graph; `relate serve` for Relate's own MCP surface and for Bolt access.
+
+**Setup and run** (Windows PowerShell; Python 3.11+; no API key needed for the first result):
+
+```powershell
+py -3.11 -m venv .venv; .venv\Scripts\Activate.ps1; pip install -r requirements.txt
+python -m reviewbench route examples\max_gap.py                        # recommendation, candidates, similar tasks
+python -m reviewbench route examples\max_gap.py --html graph.html      # the decision as an interactive graph
+```
+
+Then, with a reviewer available (see [Paid LLMs](#paid-llms-and-keys)):
+
+```powershell
+python -m reviewbench route examples\max_gap.py --review               # review with the recommended reviewer
+python -m reviewbench feedback <id> --bug                              # confirm it; the graph remembers
+python -m reviewbench route examples\max_gap.py --context              # the note now lists your confirmed bug
+```
+
+**Where the data lives:** `reviewbench.rl` in the repository root (the Relate store; `python -m reviewbench
+graph build` rebuilds it from `data/`, `results/` and `docs/`). Reviews you run are added to that file and to
+`data/feedback.jsonl` (gitignored); `git checkout reviewbench.rl` and deleting that file return to the
+published store.
+
+**Built during the hackathon.** The repository started on 2026-11-24, inside the hackathon period. The
+benchmark (datasets, runs, manual reviews) came first; the graph layer, `route`, the backtest, the
+graph-context prompt, `--html`, `review-diff`, the MCP server and `feedback` were built in December. Claude Code
+(Anthropic) was used as a coding assistant throughout; every number in this README comes from the runs in
+`results/`.
+
+---
+
 A benchmark that measures **how well LLMs review code written by another (or the same) LLM**.
 
 Many "second opinion" tools ask a second model to review the first model's code. None of them measures
@@ -333,6 +391,104 @@ Flash-Lite's drop in false alarms is not run-to-run noise: its earlier `neutral_
 prompt, p = 0.07 unadjusted) is within its run-to-run spread (93.4% in `samples-v2`). The note costs about
 230 more input tokens per call. Gemini Flash and Argon were not run (credit).
 
+### `route --html`: the decision as a graph
+
+`route FILE --html graph.html` writes the evidence behind the recommendation as an interactive page
+(`relate.viz` turns the Cypher result into a `neo4j-viz` graph; the picture at the top of this README):
+the file, the similar tasks the recommended reviewer + prompt was scored on (edge label: cosine similarity),
+their samples and injected bug types, and every call that reviewer made there, green when right (`BUG` on buggy
+code, `OK` on correct code) and red when wrong. No API key.
+
+### `review-diff`: review a git change function by function
+
+The benchmark measured reviewers on single functions, so a change is split into the functions it touches (top-level
+functions and methods), and each is routed and reviewed on its own:
+
+```powershell
+python -m reviewbench review-diff                     # staged changes (as a pre-commit hook sees them)
+python -m reviewbench review-diff --base HEAD~1       # working tree against a ref
+python -m reviewbench review-diff --no-review         # only the routed reviewer per function: free, no API call
+```
+
+It prints one row per function (reviewer / prompt, verdict, line in the file, explanation) and exits 1 if any
+function got `BUG`, so it can block a commit: put `python -m reviewbench review-diff` in
+`.git/hooks/pre-commit`. `--max-functions` (default 20) refuses larger changes, since each function is one paid
+call; `--context` adds the graph note to each prompt.
+
+### Feedback: the graph grows with use
+
+Every review made by `route --review` or `review-diff` is written into the store as graph data, with an id:
+
+```
+(:Writer {name: 'local'})-[:WROTE]->(:Sample {dataset: 'feedback', is_buggy: null, code, embedding})
+    -[:SOLVES]->(:Task {task_id: 'local/<id>', benchmark: 'local'})
+(:Reviewer)-[:REVIEWED {run_id: 'feedback', prompt, context, verdict, reported_line, explanation, cost_usd}]->(that Sample)
+```
+
+`python -m reviewbench feedback <id> --bug` (or `--ok`) records the team's verdict and prints whether the
+reviewer was right, raised a false alarm or missed the bug. From then on:
+
+- the call counts in `route` like a benchmark call (catch, false alarm, cost), for code similar to it;
+- a confirmed bug appears in the graph note (`--context`, MCP `similar_bugs`) under
+  "Bugs your team confirmed in similar code", so the next review of similar code is told about it.
+
+Until it is labeled, a review is in the graph but counts nowhere: with `is_buggy` null every count in the route
+query is 0, and it is not shown as a similar task. Feedback never changes the published results: `route-backtest`
+and `graph context` (the measured prompt inputs) leave feedback out. One labeled call moves a candidate's F1 only
+slightly (route needs at least 10 buggy and 10 correct calls per candidate and shrinks toward global rates), so the
+graph learns slowly by design. Rows are kept in `data/feedback.jsonl` (gitignored: it holds your code) and
+re-imported by `graph build`.
+
+### MCP server for coding agents
+
+```powershell
+claude mcp add review-bench -- C:\path\to\review-bench\.venv\Scripts\python.exe -m reviewbench mcp
+```
+
+Three tools over the same graph: `recommend_reviewer(code)` (no API call), `similar_bugs(code)` (the graph
+note) and `review_code(code, task, with_graph_note)` (one paid call by the recommended reviewer that can run on
+this machine). Graph reads are read-only; `review_code` does not record feedback (an agent labeling its own
+reviews would bias the data). Relate's own MCP surface gives raw read-only Cypher on the same store and works
+side by side:
+
+```powershell
+claude mcp add relate-reviewbench -- relate serve --database C:\path\to\review-bench\reviewbench.rl --mcp stdio --read-only
+```
+
+### Bolt: query the store with the official Neo4j driver
+
+```powershell
+relate serve --database reviewbench.rl --bolt 7687 --read-only --auth none
+```
+
+```python
+from neo4j import GraphDatabase  # pip install neo4j
+
+with GraphDatabase.driver("bolt://127.0.0.1:7687") as driver:
+    records, _, _ = driver.execute_query(
+        "MATCH (v:Reviewer)-[r:REVIEWED]->() RETURN v.name AS reviewer, count(r) AS reviews ORDER BY reviews DESC")
+    for r in records:
+        print(r["reviewer"], r["reviews"])   # ollama 5368, claude 3379, gemini-lite 3125, gemini 2000, gemini-argon 1411
+```
+
+### Paid LLMs and keys
+
+Without any key or CLI: `graph build`, `route` (also `--json`, `--html`, `--context` without `--review`),
+`route-backtest`, `review-diff --no-review`, `feedback`, the MCP tools `recommend_reviewer` and `similar_bugs`,
+and all Cypher/Bolt queries.
+
+A review (`route --review`, `review-diff`, `review`, MCP `review_code`) calls one reviewer; reviewers whose key
+or CLI is missing are skipped and the pick is made among the rest:
+
+| reviewer | provider, model (`config.yaml`) | what it needs |
+|---|---|---|
+| `gemini`, `gemini-lite`, `gemini-argon` | Google Gemini API: `gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-4-argon` | `GEMINI_API_KEY=...` in `.env` in the repository root (gitignored) |
+| `claude` | Anthropic, `claude-sonnet-5-5` via the Claude Code CLI | `claude` CLI installed and signed in |
+| `ollama` | local, `qwen3.5:9b` | Ollama running, `ollama pull qwen3.5:9b` (free) |
+
+A review costs well under one cent (logged list-price equivalent: Flash-Lite $0.0003, Gemini Flash $0.0014–0.0022,
+Claude $0.007–0.011 per call on the benchmark). No key is committed.
+
 ## Known limitations
 
 - Injected bugs are small and synthetic; HumanEval functions are short.
@@ -377,7 +533,12 @@ reviewbench/
   review.py     review command: rank reviewers by benchmark F1, pick the best available
   graph.py      graph build: data, runs and manual reviews into the Relate store, code embedding
   route.py      route command and its leave-one-task-out backtest
-  graphctx.py   graph context notes for prompt graphctx_v1
+  graphctx.py   graph context notes for prompt graphctx_v1 (incl. team-confirmed bugs)
+  viz.py        route --html: the route decision as an interactive graph
+  diff.py       review-diff: the functions a git change touches
+  feedback.py   reviews recorded into the graph, labeled by `feedback`
+  mcp_server.py MCP server: recommend_reviewer, similar_bugs, review_code
+examples/       max_gap.py: an off-by-one example for route
 reviewbench.rl  the Relate store (single file, rebuilt by `graph build`)
 prompts/        neutral_v1, adversarial_v1, edgecases_v1, graphctx_v1, writer_v1, writer_mbpp_v1
   personas/     7 persona system prompts (MIT, sources in each file header) + LICENSES.md
