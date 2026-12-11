@@ -32,7 +32,7 @@ RETURN t.task_id AS task, sim, v.name AS reviewer, r.prompt AS prompt,
        sum(CASE WHEN s.is_buggy AND r.verdict <> 'BUG' THEN 1 ELSE 0 END) AS fn,
        sum(CASE WHEN NOT s.is_buggy AND r.verdict = 'BUG' THEN 1 ELSE 0 END) AS fp,
        sum(CASE WHEN NOT s.is_buggy AND r.verdict <> 'BUG' THEN 1 ELSE 0 END) AS tn,
-       sum(coalesce(r.cost_usd, 0.0)) AS cost
+       sum(CASE WHEN s.is_buggy IS NULL THEN 0.0 ELSE coalesce(r.cost_usd, 0.0) END) AS cost
 """
 BUG_TYPES = """
 MATCH (t:Task)<-[:SOLVES]-(:Sample)-[:HAS_BUG]->(b:BugType) WHERE t.task_id IN $tasks
@@ -129,10 +129,11 @@ RETURN t.task_id AS task, v.name AS reviewer, r.prompt AS prompt,
        sum(CASE WHEN s.is_buggy AND r.verdict <> 'BUG' THEN 1 ELSE 0 END) AS fn,
        sum(CASE WHEN NOT s.is_buggy AND r.verdict = 'BUG' THEN 1 ELSE 0 END) AS fp,
        sum(CASE WHEN NOT s.is_buggy AND r.verdict <> 'BUG' THEN 1 ELSE 0 END) AS tn,
-       sum(coalesce(r.cost_usd, 0.0)) AS cost
+       sum(CASE WHEN s.is_buggy IS NULL THEN 0.0 ELSE coalesce(r.cost_usd, 0.0) END) AS cost
 """
 QUERY_CODE = """
-MATCH (t:Task)<-[:SOLVES]-(s:Sample) WITH t, s ORDER BY s.is_buggy, s.key
+MATCH (t:Task)<-[:SOLVES]-(s:Sample) WHERE t.benchmark <> 'local'  // feedback tasks: not part of the backtest
+WITH t, s ORDER BY s.is_buggy, s.key
 RETURN t.task_id AS task, collect(s.code)[0] AS code
 """
 TASK_SIMS = """
@@ -185,7 +186,7 @@ RETURN t.task_id AS task, s.key AS sample, v.name AS reviewer, r.prompt AS promp
        sum(CASE WHEN s.is_buggy AND r.verdict <> 'BUG' THEN 1 ELSE 0 END) AS fn,
        sum(CASE WHEN NOT s.is_buggy AND r.verdict = 'BUG' THEN 1 ELSE 0 END) AS fp,
        sum(CASE WHEN NOT s.is_buggy AND r.verdict <> 'BUG' THEN 1 ELSE 0 END) AS tn,
-       sum(coalesce(r.cost_usd, 0.0)) AS cost
+       sum(CASE WHEN s.is_buggy IS NULL THEN 0.0 ELSE coalesce(r.cost_usd, 0.0) END) AS cost
 """
 BASE_PROMPT = "neutral"  # every reviewer ran it on every dataset
 

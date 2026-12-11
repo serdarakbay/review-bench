@@ -21,6 +21,7 @@ import zlib
 from pathlib import Path
 
 from reviewbench.config import ROOT
+from reviewbench.feedback import read_rows, write_rows
 
 # run_id -> the samples file it reviewed (checked: each run's sample ids fall in exactly this file)
 RUNS = {
@@ -225,6 +226,7 @@ def build(db, root: Path = ROOT) -> dict[str, int]:
                    "verdict": c["verdict"], "reported_line": c["reported_line"], "line_hit": _line_hit(c),
                    "explanation": c["explanation"], "cost_usd": c["cost_usd"], "latency_s": c["latency_s"],
                    "right_reason": c["right_reason"]} for c in calls]})
+    write_rows(db, read_rows(root))  # reviews run through the tool (feedback.py)
 
     counts = {}
     for label in ("Writer", "Task", "Sample", "BugType", "Reviewer"):
