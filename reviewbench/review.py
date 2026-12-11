@@ -46,3 +46,15 @@ def pick_reviewer(ranking: list[dict], available: list[str], fallback: list[str]
         if name in available:
             return name, "no benchmark results for the available reviewers; first available in review.fallback"
     return None
+
+
+def picked_reviewer(cfg: dict, rec: dict, note: str = ""):
+    """(reviewer, prompt) for a route recommendation; with a graph note the prompt gets the graphctx_v1 block."""
+    from reviewbench.graphctx import with_context
+    from reviewbench.reviewers import build_reviewer
+    from reviewbench.reviewers.base import Prompt
+
+    prompt = Prompt.load(f"{rec['prompt']}_v1")  # every prompt in the graph is version v1
+    if note:
+        prompt = with_context(prompt)
+    return build_reviewer(rec["reviewer"], cfg, prompt), prompt

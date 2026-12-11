@@ -81,10 +81,8 @@ def review_code(code: str, task: str = "", with_graph_note: bool = False) -> dic
     task: what the code should do (optional; inferred from the code if empty). with_graph_note: add the
     similar_bugs note to the prompt (measured effect: fewer false alarms, not significant). Returns verdict
     (BUG/OK/PARSE_ERROR), reported line, explanation, reviewer, prompt and cost."""
-    from reviewbench.graphctx import with_context
-    from reviewbench.review import NO_TASK
-    from reviewbench.reviewers import available_reviewers, build_reviewer
-    from reviewbench.reviewers.base import Prompt
+    from reviewbench.review import NO_TASK, picked_reviewer
+    from reviewbench.reviewers import available_reviewers
 
     cfg = load_config()
     available, skipped = available_reviewers(cfg)
@@ -92,10 +90,7 @@ def review_code(code: str, task: str = "", with_graph_note: bool = False) -> dic
     rec = result["recommendation"]
     if not rec:
         return {"error": "no reviewer can run here", "skipped": skipped}
-    prompt = Prompt.load(f"{rec['prompt']}_v1")  # every prompt in the graph is version v1
-    if note:
-        prompt = with_context(prompt)
-    reviewer = build_reviewer(rec["reviewer"], cfg, prompt)
+    reviewer, prompt = picked_reviewer(cfg, rec, note)
     r = reviewer.review(task or NO_TASK, code, note)
     return {"verdict": r.verdict, "line": r.line, "explanation": r.explanation,
             "reviewer": f"{reviewer.name}/{reviewer.model}", "prompt": f"{prompt.name}_{prompt.version}",

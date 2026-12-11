@@ -442,6 +442,93 @@ def graph_context_cmd(
     console.print(f"wrote {out} ({len(rows)} samples, {empty} without context)")
 
 
+@app.command("review-diff")
+def review_diff(
+    base: str = typer.Option("", help="Compare the working tree with this ref (default: staged changes, as in a "
+                             "pre-commit hook)."),
+    no_review: bool = typer.Option(False, "--no-review", help="Only show the routed reviewer per function "
+                                   "(free, no API call)."),
+    context: bool = typer.Option(False, "--context", help="Add the graph note on similar code to each prompt."),
+    max_functions: int = typer.Option(20, help="Refuse to review more changed functions than this (one paid "
+                                      "call each)."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Review every function a git change touches, each with the reviewer the graph picks for it. Exit 1 on a BUG."""
+    import subprocess
+
+    import relate
+
+    from reviewbench.diff import git_changes
+    from reviewbench.graphctx import graph_context
+    from reviewbench.review import NO_TASK, picked_reviewer
+    from reviewbench.reviewers import available_reviewers
+    from reviewbench.route import route
+
+    try:
+        changes = git_changes(base or None)
+    except subprocess.CalledProcessError as e:
+        console.print(f"[red]git failed:[/] {e.stderr.strip()}")
+        raise typer.Exit(1)
+    except SyntaxError as e:
+        console.print(f"[red]a changed file is not valid Python:[/] {e}")
+        raise typer.Exit(1)
+    if not changes:
+        console.print("No changed Python functions" + (f" against {base}." if base else " staged."))
+        return
+    if not no_review and len(changes) > max_functions:
+        console.print(f"[red]{len(changes)} changed functions, more than --max-functions {max_functions}[/] "
+                      "(one paid call each). Raise the limit or use --no-review.")
+        raise typer.Exit(1)
+    cfg = load_config()
+    available = None
+    if not no_review:
+        available, skipped = available_reviewers(cfg)
+        for name, why in skipped.items():
+            console.print(f"[yellow]skip {name}:[/] {why}")
+        n = len(changes)
+        console.print(f"{n} changed function{'s' * (n != 1)}: {n} reviewer call{'s' * (n != 1)}")
+
+    table = Table(title="review-diff" + (f" against {base}" if base else " (staged)"))
+    for col in ("function", "lines", "reviewer / prompt", "verdict", "line", "explanation"):
+        table.add_column(col, overflow="fold")
+    bugs, cost = 0, 0.0
+    db = relate.connect(str(store), read_only=True)
+    try:
+        for ch in changes:
+            where = f"{ch.path}:{ch.name}"
+            result = route(db, ch.code, min_calls=cfg["route"]["min_calls"], prior_weight=cfg["route"]["prior_weight"],
+                           f1_tolerance=cfg["review"].get("f1_tolerance", 0.0), available=available)
+            rec = result["recommendation"]
+            if not rec:
+                table.add_row(where, f"{ch.start}-{ch.end}", "-", "no reviewer", "", "")
+                continue
+            if no_review:
+                table.add_row(where, f"{ch.start}-{ch.end}", f"{rec['reviewer']} / {rec['prompt']}", "", "",
+                              rec["reason"])
+                continue
+            note = graph_context(db, ch.code, exclude_task="") if context else ""
+            reviewer, prompt = picked_reviewer(cfg, rec, note)
+            try:
+                r = reviewer.review(NO_TASK, ch.code, note)
+            except Exception as e:  # one failing call should not hide the other functions' results
+                table.add_row(where, f"{ch.start}-{ch.end}", f"{reviewer.name} / {prompt.name}", "error", "",
+                              f"{type(e).__name__}: {e}")
+                continue
+            cost += r.cost_usd or 0.0
+            bugs += r.verdict == "BUG"
+            line = str(ch.start + r.line - 1) if r.line else ""  # the reviewer numbered the function's own lines
+            color = {"BUG": "red", "OK": "green"}.get(r.verdict, "yellow")
+            table.add_row(where, f"{ch.start}-{ch.end}", f"{reviewer.name} / {prompt.name}",
+                          f"[{color}]{r.verdict}[/]", line, r.explanation)
+    finally:
+        db.close()
+    console.print(table)
+    if not no_review:
+        console.print(f"[dim]{bugs} BUG in {len(changes)} function{'s' * (len(changes) != 1)}, ${cost:.4f}[/]")
+    if bugs:
+        raise typer.Exit(1)
+
+
 @app.command("mcp")
 def mcp_cmd() -> None:
     """MCP server on stdio: recommend_reviewer, similar_bugs, review_code for coding agents (see README)."""
@@ -502,10 +589,9 @@ def route_cmd(
 
     import relate
 
-    from reviewbench.graphctx import graph_context, with_context
-    from reviewbench.review import NO_TASK
-    from reviewbench.reviewers import available_reviewers, build_reviewer
-    from reviewbench.reviewers.base import Prompt
+    from reviewbench.graphctx import graph_context
+    from reviewbench.review import NO_TASK, picked_reviewer
+    from reviewbench.reviewers import available_reviewers
     from reviewbench.route import route
 
     if as_json and do_review:
@@ -575,10 +661,7 @@ def route_cmd(
             raise typer.Exit(1)
         return
 
-    p = Prompt.load(f"{rec['prompt']}_v1")  # every prompt in the graph is version v1
-    if note:
-        p = with_context(p)
-    chosen = build_reviewer(rec["reviewer"], cfg, p)
+    chosen, p = picked_reviewer(cfg, rec, note)
     console.print(f"\n[bold]Review[/] with {chosen.name}/{chosen.model}, prompt {p.name}_{p.version}")
     _review_and_print(chosen, task or NO_TASK, code, note)
 
