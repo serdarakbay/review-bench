@@ -588,6 +588,55 @@ def review_diff(
         raise typer.Exit(1)
 
 
+@app.command("search")
+def search_cmd(
+    query: str = typer.Argument(..., help="Words to find in reviewer explanations (AND/OR allowed, no quoted "
+                                "phrases), e.g. \"off by one\"."),
+    reviewer: str = typer.Option(None, help="Only this reviewer (e.g. claude, gemini, ollama)."),
+    limit: int = typer.Option(10, help="Reviews to show (the per-reviewer table counts all matches)."),
+    as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Fulltext search over every reviewer explanation, with who said it, on which bug, and whether it was right."""
+    import json
+
+    import relate
+
+    from reviewbench.search import search
+
+    db = relate.connect(str(store), read_only=True)
+    try:
+        res = search(db, query, reviewer)
+    except ValueError as e:
+        console.print(f"[red]Bad search query:[/] {e}")
+        raise typer.Exit(1)
+    finally:
+        db.close()
+    if as_json:
+        print(json.dumps({**res, "hits": res["hits"][:limit]}, indent=2))
+        return
+    if not res["hits"]:
+        console.print("No review explanation matches.")
+        return
+    table = Table(title=f"Reviews that say \"{query}\": was the verdict right?")
+    for col in ("reviewer", "matches", "right", "wrong", "right %", "unlabeled"):
+        table.add_column(col, justify="left" if col == "reviewer" else "right")
+    for r in res["by_reviewer"]:
+        judged = r["right"] + r["wrong"]
+        table.add_row(r["reviewer"], str(r["hits"]), str(r["right"]), str(r["wrong"]),
+                      f"{r['right'] / judged:.0%}" if judged else "-", str(r["unlabeled"]))
+    console.print(table)
+    hits = Table(title=f"Top {min(limit, len(res['hits']))} of {len(res['hits'])} matches")
+    for col in ("reviewer / prompt", "verdict", "code", "bug type", "right", "explanation"):
+        hits.add_column(col, overflow="fold")
+    for h in res["hits"][:limit]:
+        mark = {True: "[green]yes[/]", False: "[red]no[/]", None: "-"}[h["right"]]
+        code = "buggy" if h["is_buggy"] else ("correct" if h["is_buggy"] is False else "unlabeled")
+        hits.add_row(f"{h['reviewer']} / {h['prompt']}", h["verdict"], f"{h['sample']} ({code})",
+                     h["bug_type"] or "", mark, h["explanation"])
+    console.print(hits)
+
+
 @app.command("mcp")
 def mcp_cmd() -> None:
     """MCP server on stdio: recommend_reviewer, similar_bugs, review_code for coding agents (see README)."""

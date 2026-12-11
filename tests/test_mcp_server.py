@@ -18,3 +18,13 @@ def test_similar_bugs_and_invalid_code():
     assert "Bugs injected into similar functions:" in similar_bugs(CODE)
     with pytest.raises(ToolError, match="not valid Python"):
         recommend_reviewer("def f(:")
+
+
+def test_search_reviews_returns_top_hits_and_reviewer_stats_from_the_committed_store():
+    from reviewbench.mcp_server import search_reviews
+
+    out = search_reviews("off by one", limit=3)
+    assert len(out["hits"]) == 3 and {"reviewer", "verdict", "explanation", "right"} <= out["hits"][0].keys()
+    assert sum(r["hits"] for r in out["by_reviewer"]) == out["total_hits"] > 3
+    with pytest.raises(ToolError, match="phrase"):
+        search_reviews('"off by one"')

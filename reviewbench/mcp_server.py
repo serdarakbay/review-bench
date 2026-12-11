@@ -22,7 +22,8 @@ server = MCPServer(
     instructions="Benchmark-backed code review routing. Before trusting a review of Python code, call "
                  "recommend_reviewer: it finds similar code in a graph of 15,000 graded reviewer calls and says "
                  "which reviewer + prompt caught bugs there with the fewest false alarms, and why. similar_bugs "
-                 "lists bugs found in similar code. review_code runs that reviewer (paid API call).",
+                 "lists bugs found in similar code. search_reviews finds past reviews by what they said (fulltext). "
+                 "review_code runs that reviewer (paid API call).",
 )
 
 
@@ -96,6 +97,25 @@ def review_code(code: str, task: str = "", with_graph_note: bool = False) -> dic
             "reviewer": f"{reviewer.name}/{reviewer.model}", "prompt": f"{prompt.name}_{prompt.version}",
             "why_this_reviewer": rec["reason"], "skipped_reviewers": skipped,
             "cost_usd": r.cost_usd, "latency_s": r.latency_s}
+
+
+@server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
+def search_reviews(query: str, limit: int = 10) -> dict:
+    """Fulltext search over 15,000 graded reviewer explanations (e.g. "off by one", "empty list"; AND/OR allowed,
+    no quoted phrases). Returns the top `limit` matching reviews (reviewer, verdict, code sample, injected bug type,
+    whether the verdict was right) and, over all matches, how often each reviewer was right when it said this."""
+    import relate
+
+    from reviewbench.search import search
+
+    db = relate.connect(str(STORE), read_only=True)
+    try:
+        res = search(db, query)
+    except ValueError as e:
+        raise ToolError(f"bad search query: {e}") from e
+    finally:
+        db.close()
+    return {"hits": res["hits"][:limit], "total_hits": len(res["hits"]), "by_reviewer": res["by_reviewer"]}
 
 
 def main() -> None:

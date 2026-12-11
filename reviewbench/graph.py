@@ -227,6 +227,7 @@ def build(db, root: Path = ROOT) -> dict[str, int]:
                    "explanation": c["explanation"], "cost_usd": c["cost_usd"], "latency_s": c["latency_s"],
                    "right_reason": c["right_reason"]} for c in calls]})
     write_rows(db, read_rows(root))  # reviews run through the tool (feedback.py)
+    db.execute("CREATE FULLTEXT INDEX review_explanation FOR ()-[r:REVIEWED]-() ON EACH [r.explanation]")  # search.py
 
     counts = {}
     for label in ("Writer", "Task", "Sample", "BugType", "Reviewer"):
