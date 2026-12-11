@@ -71,6 +71,8 @@ def test_search_cli_prints_reviewer_stats_and_rejects_bad_queries(tmp_path):
     out = CliRunner().invoke(app, ["search", "off by one", "--store", str(store)], env={"COLUMNS": "200"})
     assert out.exit_code == 0, out.output
     assert "ollama" in out.output and "Off by one in range" in out.output
+    phrase = CliRunner().invoke(app, ["search", '"off by one"', "--store", str(store)], env={"COLUMNS": "200"})
+    assert phrase.exit_code == 0 and 'say "off by one":' in phrase.output  # quotes are not doubled in the title
     bad = CliRunner().invoke(app, ["search", "off*", "--store", str(store)])
     assert bad.exit_code == 1 and "wildcards" in bad.output
 

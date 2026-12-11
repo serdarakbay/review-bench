@@ -734,7 +734,8 @@ def search_cmd(
     if not res["hits"]:
         console.print("No review explanation matches.")
         return
-    table = Table(title=f"Reviews that say \"{query}\": was the verdict right?")
+    said = query if '"' in query else f'"{query}"'  # a phrase query brings its own quotes
+    table = Table(title=f"Reviews that say {said}: was the verdict right?")
     for col in ("reviewer", "matches", "right", "wrong", "right %", "unjudged"):
         table.add_column(col, justify="left" if col == "reviewer" else "right")
     for r in res["by_reviewer"]:
