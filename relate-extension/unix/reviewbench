@@ -1,0 +1,7 @@
+#!/bin/sh
+"exec" "$PWD/.venv/bin/python" "$0" "$@"
+# Run from the review-bench folder: the line above (a no-op string to Python) starts its .venv Python on this file.
+import os, sys
+sys.path.insert(0, os.getcwd())
+from reviewbench.relate_ext import main
+main()

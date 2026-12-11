@@ -93,3 +93,25 @@ def test_relate_run_reviewbench_builds_the_published_graph(tmp_path, monkeypatch
                           "MATCH ()-[r:SIMILAR_TO]->() RETURN count(r) AS n"],
                          capture_output=True, text=True, check=True)
     assert out.stdout.splitlines()[1] == "5045"
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_unix_launcher_starts_the_folder_venv_python_on_the_extension(tmp_path):
+    """macOS/Linux launcher: line 2 execs $PWD/.venv/bin/python on the file. Stand-in venv python here."""
+    import sys
+
+    bin_dir = tmp_path / ".venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python").write_text(f'#!/bin/sh\nPYTHONPATH="{ROOT.as_posix()}" exec '
+                                    f'"{sys.executable.replace(chr(92), "/")}" "$@"\n', encoding="utf-8", newline="\n")
+    (bin_dir / "python").chmod(0o755)
+    launcher = (ROOT / "relate-extension" / "unix" / "reviewbench").as_posix()
+    run = subprocess.run(["sh", launcher], input="{}\n", capture_output=True, text=True, cwd=tmp_path, timeout=60)
+    first = json.loads(run.stdout.splitlines()[0])
+    assert first["method"] == "initialize" and first["params"]["clientInfo"]["name"] == "reviewbench"
+
+
+def test_both_launchers_share_one_manifest_but_their_executable():
+    win = json.loads((ROOT / "relate-extension" / "extension.json").read_text(encoding="utf-8"))
+    unix = json.loads((ROOT / "relate-extension" / "unix" / "extension.json").read_text(encoding="utf-8"))
+    assert {**win, "executable": "reviewbench"} == unix

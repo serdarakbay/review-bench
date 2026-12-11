@@ -324,9 +324,11 @@ relate run reviewbench -d my-reviews.rl
 the host owns it and serves MCP tools over stdin/stdout, and the extension sends the same statements as
 `graph build` through them (index DDL to `update_schema`, `$rows` writes split under the host's 1,000-row and
 8 MiB-per-line caps, reads to `read_cypher`). It prints the counts above (about 6 s here) and three starter
-queries; the manifest sets `requires-fresh-store`, so it refuses a store that already holds data. Verified on
-Windows only: the launcher is a `.cmd` file with Python after its first line, because the mount spawns one
-executable and Windows cannot spawn a `.py` file directly.
+queries; the manifest sets `requires-fresh-store`, so it refuses a store that already holds data. The mount
+spawns one executable, and Windows cannot spawn a `.py` file, so the Windows launcher is a `.cmd` file with
+Python after its first line. On macOS/Linux install from `relate-extension/unix` instead (a `sh` line that starts
+`.venv/bin/python` on the same file): its start-up is tested here under Git Bash with a stand-in venv, but
+`relate run` itself was run on Windows only.
 
 Query the store directly with the Relate CLI (a separate binary, not installed by pip:
 `powershell -ExecutionPolicy ByPass -c "irm https://relatedb.ai/install.ps1 | iex"`, then open a new shell):

@@ -1,0 +1,10 @@
+{
+  "kind": "command",
+  "name": "reviewbench",
+  "version": "0.1.0",
+  "protocol": "2025-06-18",
+  "flags": [],
+  "commit": "per-batch",
+  "requires-fresh-store": true,
+  "executable": "reviewbench"
+}
