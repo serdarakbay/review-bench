@@ -53,7 +53,7 @@ def route_graph(db, file_name: str, result: dict, code: str | None = None, n_tea
     for n in vg.nodes:
         n.properties.pop("embedding", None)  # 256 floats per sample: no use on screen
         if n.properties.get("dataset") == "feedback":  # a review the team labeled (feedback.py)
-            n.color, n.caption = TEAM, f"team: {'BUG' if n.properties['is_buggy'] else 'OK'}"
+            n.color, n.caption = TEAM, f"team: {({True: 'BUG', False: 'OK'}).get(n.properties['is_buggy'], '?')}"
     for r in vg.relationships:
         if r.properties["type"] == "REVIEWED":
             right = (r.properties["verdict"] == "BUG") == nodes[r.target].properties["is_buggy"]
@@ -64,7 +64,7 @@ def route_graph(db, file_name: str, result: dict, code: str | None = None, n_tea
     for i, nb in enumerate(n for n in shown if n["task"] in task_ids):
         vg.relationships.append(Relationship(id=f"similar-{i}", source="query", target=task_ids[nb["task"]],
                                              caption=f"{nb['similarity']:.3f}", color=QUERY,
-                                             properties={"type": "SIMILAR_TO", "similarity": nb["similarity"]}))
+                                             properties={"type": "SIMILAR_TASK", "similarity": nb["similarity"]}))
     return vg
 
 

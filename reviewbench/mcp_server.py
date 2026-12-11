@@ -101,8 +101,8 @@ def review_code(code: str, task: str = "", with_graph_note: bool = False) -> dic
 
 @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
 def search_reviews(query: str, limit: int = 10) -> dict:
-    """Fulltext search over 15,000 graded reviewer explanations (e.g. "off by one", "empty list"; AND/OR allowed,
-    no quoted phrases). Returns the top `limit` matching reviews (reviewer, verdict, code sample, injected bug type,
+    """Fulltext search over the explanations of 15,283 reviewer calls (e.g. "off by one", "empty list"; plain words
+    must all match, AND/OR/NOT in capitals allowed, no quoted phrases or wildcards). Returns the top `limit` matching reviews (reviewer, verdict, code sample, injected bug type,
     whether the verdict was right) and, over all matches, how often each reviewer was right when it said this."""
     import relate
 
@@ -115,7 +115,7 @@ def search_reviews(query: str, limit: int = 10) -> dict:
         raise ToolError(f"bad search query: {e}") from e
     finally:
         db.close()
-    return {"hits": res["hits"][:limit], "total_hits": len(res["hits"]), "by_reviewer": res["by_reviewer"]}
+    return {"hits": res["hits"][:max(limit, 0)], "total_hits": len(res["hits"]), "by_reviewer": res["by_reviewer"]}
 
 
 def main() -> None:

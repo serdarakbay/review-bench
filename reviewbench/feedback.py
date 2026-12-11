@@ -86,7 +86,8 @@ SIMILAR_CODE = """
 MATCH (:Sample {key: $key})-[sim:SIMILAR_TO]->(n:Sample)-[:SOLVES]->(t:Task)
 OPTIONAL MATCH (n)-[:HAS_BUG]->(b:BugType)
 OPTIONAL MATCH (:Reviewer)-[r:REVIEWED]->(n) WHERE r.prompt = 'neutral' AND NOT r.run_id STARTS WITH 'personas'
-RETURN n.sample_id AS sample, t.task_id AS task, n.is_buggy AS is_buggy, b.name AS bug_type, sim.score AS score,
+RETURN n.sample_id AS sample, t.task_id AS task, n.is_buggy AS is_buggy, n.adjudication AS adjudication,
+       b.name AS bug_type, sim.score AS score,
        count(r) AS reviews, sum(CASE WHEN r.verdict = 'BUG' THEN 1 ELSE 0 END) AS flagged
 ORDER BY score DESC, sample
 """

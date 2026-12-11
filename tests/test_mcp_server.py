@@ -26,5 +26,6 @@ def test_search_reviews_returns_top_hits_and_reviewer_stats_from_the_committed_s
     out = search_reviews("off by one", limit=3)
     assert len(out["hits"]) == 3 and {"reviewer", "verdict", "explanation", "right"} <= out["hits"][0].keys()
     assert sum(r["hits"] for r in out["by_reviewer"]) == out["total_hits"] > 3
+    assert search_reviews("off by one", limit=-1)["hits"] == []
     with pytest.raises(ToolError, match="phrase"):
         search_reviews('"off by one"')

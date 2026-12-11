@@ -290,7 +290,8 @@ What the graph models:
 - `embedding` is a structural code vector with no model and no key: AST node types, identifiers and
   parent>child node pairs, feature-hashed into 256 dimensions (vector index `sample_embedding`).
 - `SIMILAR_TO` stores that vector neighbourhood as edges (one query: `queryNodes` per Sample, its own task
-  excluded), so similarity can be walked in Cypher paths; `explanation` has the fulltext index
+  excluded), so similarity can be walked in Cypher paths; feedback samples get outgoing edges when they are
+  written, benchmark samples keep theirs (they are not relinked to later feedback); `explanation` has the fulltext index
   `review_explanation`.
 - Smoke runs, the repeatability run and calls that ended in an error are left out.
 
@@ -456,11 +457,16 @@ python -m reviewbench search "empty list" --reviewer claude --limit 5
 python -m reviewbench search "mutable OR default" --json
 ```
 
-A fulltext index on the 15,283 explanations, joined in the same Cypher query to who said it, about which code,
-which injected bug, and whether the verdict was right. Plain words must all match (`off by one` finds the 56
-explanations that say it; the index default, any word, found 3,869). The first table answers "when a reviewer
-says this, how often is it right?": for "off by one", Claude, Gemini Flash and Argon were right every time
-(13, 6, 6 matches) and Qwen 20 of 24. Quoted phrases are not supported by Relate's fulltext syntax; use words.
+A fulltext index on the explanations of the 15,283 reviewer calls, joined in the same Cypher query to who said
+it, about which code, which injected bug, and whether the verdict was right. Right means: by the manual
+adjudication where there is one (on the natural-bug sets a failing test is often a wrong reference, so `OK` is
+right; arguable samples are counted as unjudged), else by whether the sample is buggy. The first table answers
+"when a reviewer says this, how often is it right?": for "off by one", Claude was right on all 13 matches, Gemini
+Flash on all 6, Argon on all 5 judged, Qwen on 18 of 23 and Flash-Lite on 3 of 5.
+
+Plain words must all match, `and`/`or`/`not` in lower case included (`off by one` finds the 56 explanations
+that say it; the index default, any word, found 3,869); `AND`, `OR`, `NOT` in capitals work as operators.
+Quoted phrases, wildcards and fields are not supported by Relate's fulltext syntax and are refused with a message.
 
 ### `graph insights`: blind spots
 

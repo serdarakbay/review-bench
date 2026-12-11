@@ -446,7 +446,7 @@ def feedback_cmd(
         for col in ("sample", "code", "bug type", "flagged by", "similarity"):
             table.add_column(col)
         for n in near:
-            code = "buggy" if n["is_buggy"] else ("correct" if n["is_buggy"] is False else "unlabeled")
+            code = n["adjudication"] or ("buggy" if n["is_buggy"] else ("correct" if n["is_buggy"] is False else "unlabeled"))
             table.add_row(n["sample"], code, n["bug_type"] or "", f"{n['flagged']}/{n['reviews']} reviewers",
                           f"{n['score']:.3f}")
         console.print(table)
@@ -643,25 +643,26 @@ def search_cmd(
     finally:
         db.close()
     if as_json:
-        print(json.dumps({**res, "hits": res["hits"][:limit]}, indent=2))
+        print(json.dumps({"hits": res["hits"][:max(limit, 0)], "total_hits": len(res["hits"]),
+                          "by_reviewer": res["by_reviewer"]}, indent=2))
         return
     if not res["hits"]:
         console.print("No review explanation matches.")
         return
     table = Table(title=f"Reviews that say \"{query}\": was the verdict right?")
-    for col in ("reviewer", "matches", "right", "wrong", "right %", "unlabeled"):
+    for col in ("reviewer", "matches", "right", "wrong", "right %", "unjudged"):
         table.add_column(col, justify="left" if col == "reviewer" else "right")
     for r in res["by_reviewer"]:
         judged = r["right"] + r["wrong"]
         table.add_row(r["reviewer"], str(r["hits"]), str(r["right"]), str(r["wrong"]),
-                      f"{r['right'] / judged:.0%}" if judged else "-", str(r["unlabeled"]))
+                      f"{r['right'] / judged:.0%}" if judged else "-", str(r["unjudged"]))
     console.print(table)
     hits = Table(title=f"Top {min(limit, len(res['hits']))} of {len(res['hits'])} matches")
     for col in ("reviewer / prompt", "verdict", "code", "bug type", "right", "explanation"):
         hits.add_column(col, overflow="fold")
     for h in res["hits"][:limit]:
         mark = {True: "[green]yes[/]", False: "[red]no[/]", None: "-"}[h["right"]]
-        code = "buggy" if h["is_buggy"] else ("correct" if h["is_buggy"] is False else "unlabeled")
+        code = h["adjudication"] or ("buggy" if h["is_buggy"] else ("correct" if h["is_buggy"] is False else "unlabeled"))
         hits.add_row(f"{h['reviewer']} / {h['prompt']}", h["verdict"], f"{h['sample']} ({code})",
                      h["bug_type"] or "", mark, h["explanation"])
     console.print(hits)

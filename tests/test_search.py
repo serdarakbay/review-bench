@@ -1,3 +1,5 @@
+import json
+
 import relate
 import pytest
 
@@ -29,7 +31,7 @@ def test_search_joins_hits_to_the_graph_and_scores_reviewers(tmp_path):
     hit = next(h for h in res["hits"] if h["is_buggy"])
     assert (hit["reviewer"], hit["verdict"], hit["bug_type"], hit["task"], hit["right"]) == \
         ("ollama", "BUG", "off_by_one", "HumanEval/0", True)
-    assert res["by_reviewer"] == [{"reviewer": "ollama", "hits": 2, "right": 1, "wrong": 1, "unlabeled": 0}]
+    assert res["by_reviewer"] == [{"reviewer": "ollama", "hits": 2, "right": 1, "wrong": 1, "unjudged": 0}]
 
 
 def test_search_filters_by_reviewer(tmp_path):
@@ -47,7 +49,7 @@ def test_search_finds_feedback_reviews_as_unlabeled(tmp_path):
     write_rows(db, [row])
     res = search(db, "slice")
     assert [h["right"] for h in res["hits"]] == [None]
-    assert res["by_reviewer"][0]["unlabeled"] == 1
+    assert res["by_reviewer"][0]["unjudged"] == 1
 
 
 def test_search_rejects_phrase_queries_with_a_clear_error(tmp_path):
@@ -75,3 +77,37 @@ def test_plain_words_must_all_match_and_explicit_or_still_works(tmp_path):
     assert len(search(db, "off by one")["hits"]) == 2
     assert len(search(db, "off-by-one range")["hits"]) == 1  # hyphens split into words, all required
     assert len(search(db, "range OR correct")["hits"]) == 2
+
+
+def test_search_judges_natural_bugs_by_the_manual_adjudication(tmp_path):
+    _write_jsonl(tmp_path / "data/natural_mbpp_v1.jsonl", [
+        dict(_sample(f"Mbpp/{n}#natural", True, "natural"), writer_model="claude-sonnet-5-5") for n in (1, 2, 3)])
+    _write_jsonl(tmp_path / "results/natural-mbpp-v1/calls.jsonl", [
+        dict(_call(f"Mbpp/{n}#natural", True, "BUG"), explanation="empty list crashes") for n in (1, 2, 3)])
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/natural_mbpp_v1_adjudication.json").write_text(json.dumps(
+        {"Mbpp/1#natural": "claude_bug", "Mbpp/2#natural": "reference_bug", "Mbpp/3#natural": "arguable"}),
+        encoding="utf-8")
+    db = relate.connect(":memory:")
+    build(db, tmp_path)
+    res = search(db, "empty list")
+    assert {h["sample"]: h["right"] for h in res["hits"]} == {
+        "Mbpp/1#natural": True, "Mbpp/2#natural": False, "Mbpp/3#natural": None}
+    assert res["by_reviewer"] == [{"reviewer": "ollama", "hits": 3, "right": 1, "wrong": 1, "unjudged": 1}]
+
+
+@pytest.mark.parametrize("query", ["", "!!!", "-"])
+def test_search_without_words_says_so(tmp_path, query):
+    with pytest.raises(ValueError, match="no words"):
+        search(_graph(tmp_path), query)
+
+
+@pytest.mark.parametrize("query", ["foo*", "fo?", "a:b", "C++", "loop~"])
+def test_search_rejects_wildcards_and_fields_instead_of_dropping_them(tmp_path, query):
+    with pytest.raises(ValueError, match="not supported"):
+        search(_graph(tmp_path), query)
+
+
+def test_search_rejects_an_unknown_reviewer(tmp_path):
+    with pytest.raises(ValueError, match="unknown reviewer"):
+        search(_graph(tmp_path), "loop", reviewer="nobody")

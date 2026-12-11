@@ -25,7 +25,7 @@ def test_route_graph_shows_the_recommended_reviewers_calls_coloured_by_correctne
     assert sorted((by_id[t]["sample_id"], c) for t, c in reviewed.items()) == [
         ("HumanEval/0#correct", WRONG), ("HumanEval/0#off_by_one", RIGHT)]
     assert all("embedding" not in p for p in by_id.values())
-    similar = [r for r in vg.relationships if r.properties["type"] == "SIMILAR_TO"]
+    similar = [r for r in vg.relationships if r.properties["type"] == "SIMILAR_TASK"]
     assert [(r.source, by_id[r.target]["task_id"]) for r in similar] == [("query", "HumanEval/0")]
 
 
@@ -64,7 +64,7 @@ def test_route_graph_adds_team_confirmed_bugs_similar_to_the_file(tmp_path):
     assert len(team) == 1 and team[0].caption == "team: BUG" and team[0].color.as_hex() == TEAM
     edge = next(r for r in vg.relationships if r.properties["type"] == "REVIEWED" and r.target == team[0].id)
     assert by_id[edge.source].properties["name"] == "gemini" and edge.color.as_hex() == RIGHT
-    tasks = {by_id[r.target].properties["task_id"] for r in vg.relationships if r.properties["type"] == "SIMILAR_TO"}
+    tasks = {by_id[r.target].properties["task_id"] for r in vg.relationships if r.properties["type"] == "SIMILAR_TASK"}
     assert f"local/{row['id']}" in tasks
 
 
