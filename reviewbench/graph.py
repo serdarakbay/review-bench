@@ -7,6 +7,7 @@ Schema:
     (:Sample)-[:HAS_BUG]->(:BugType {name})            buggy samples only
     (:Reviewer {name, model})-[:REVIEWED {run_id, prompt, verdict, reported_line, line_hit,
                                           explanation, cost_usd, latency_s, right_reason}]->(:Sample)
+    (:Sample)-[:SIMILAR_TO {score}]->(:Sample)        the 5 most similar Samples of other tasks (link_similar)
 
 `sample_id` is unique only inside one dataset (Claude and Gemini both have `Mbpp/6#writer_ok`), so a
 Sample is keyed by `dataset:sample_id` and each run is mapped to its dataset explicitly (RUNS).
@@ -184,6 +185,24 @@ def _line_hit(c: dict) -> bool | None:
     return c["reported_line"] is not None and abs(c["reported_line"] - c["bug_line"]) <= 1
 
 
+# Each Sample -> its k nearest Samples of other tasks, by the vector index (m candidates cover the few samples per task).
+SIMILAR = """
+MATCH (s:Sample)-[:SOLVES]->(t:Task) WHERE $keys IS NULL OR s.key IN $keys
+CALL db.index.vector.queryNodes('sample_embedding', $m, s.embedding) YIELD node, score
+MATCH (node)-[:SOLVES]->(t2:Task) WHERE t2 <> t
+WITH s, node, score ORDER BY score DESC, node.key
+WITH s, collect({n: node, score: score})[0..$k] AS top
+UNWIND top AS x
+WITH s, x.n AS n, x.score AS score
+CREATE (s)-[:SIMILAR_TO {score: score}]->(n)
+"""
+
+
+def link_similar(db, keys: list[str] | None = None, k: int = 5, m: int = 25) -> None:
+    """SIMILAR_TO edges from the given Samples (None: all) to their k most similar Samples of other tasks."""
+    db.execute(SIMILAR, {"keys": keys, "k": k, "m": m})
+
+
 def build(db, root: Path = ROOT) -> dict[str, int]:
     """Write the whole graph into an empty Relate database; returns node and relationship counts."""
     samples, calls = load(root)
@@ -226,12 +245,13 @@ def build(db, root: Path = ROOT) -> dict[str, int]:
                    "verdict": c["verdict"], "reported_line": c["reported_line"], "line_hit": _line_hit(c),
                    "explanation": c["explanation"], "cost_usd": c["cost_usd"], "latency_s": c["latency_s"],
                    "right_reason": c["right_reason"]} for c in calls]})
-    write_rows(db, read_rows(root))  # reviews run through the tool (feedback.py)
+    link_similar(db)
+    write_rows(db, read_rows(root))  # reviews run through the tool (feedback.py), linked as they are written
     db.execute("CREATE FULLTEXT INDEX review_explanation FOR ()-[r:REVIEWED]-() ON EACH [r.explanation]")  # search.py
 
     counts = {}
     for label in ("Writer", "Task", "Sample", "BugType", "Reviewer"):
         counts[label] = db.execute(f"MATCH (n:{label}) RETURN count(n) AS c").single()["c"]
-    for rel in ("WROTE", "SOLVES", "HAS_BUG", "REVIEWED"):
+    for rel in ("WROTE", "SOLVES", "HAS_BUG", "REVIEWED", "SIMILAR_TO"):
         counts[rel] = db.execute(f"MATCH ()-[r:{rel}]->() RETURN count(r) AS c").single()["c"]
     return counts

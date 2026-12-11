@@ -419,7 +419,7 @@ def feedback_cmd(
     """Label a recorded review; from then on it counts in route and, if a bug, shows in the graph note."""
     import relate
 
-    from reviewbench.feedback import label, read_rows
+    from reviewbench.feedback import label, read_rows, similar_samples
 
     if bug == ok:
         console.print("[red]Give exactly one of --bug or --ok.[/]")
@@ -433,6 +433,7 @@ def feedback_cmd(
     db = relate.connect(str(store))
     try:
         row = label(db, review_id, bug, ROOT)
+        near = similar_samples(db, review_id)
     finally:
         db.close()
     flagged = row["verdict"] == "BUG"
@@ -440,6 +441,15 @@ def feedback_cmd(
                (True, False): "false alarm", (False, True): "missed bug"}[(flagged, bug)]
     console.print(f"{review_id}: {row['reviewer']} said {row['verdict']}, labeled {'BUG' if bug else 'OK'}: "
                   f"{outcome}. Counts in route from now on.")
+    if near:
+        table = Table(title="Similar code in the graph (SIMILAR_TO)")
+        for col in ("sample", "code", "bug type", "flagged by", "similarity"):
+            table.add_column(col)
+        for n in near:
+            code = "buggy" if n["is_buggy"] else ("correct" if n["is_buggy"] is False else "unlabeled")
+            table.add_row(n["sample"], code, n["bug_type"] or "", f"{n['flagged']}/{n['reviews']} reviewers",
+                          f"{n['score']:.3f}")
+        console.print(table)
 
 
 graph_app = typer.Typer(no_args_is_help=True, help="Graph layer: samples, writers and reviewer calls in Relate.")

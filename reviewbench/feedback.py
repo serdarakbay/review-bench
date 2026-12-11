@@ -74,11 +74,28 @@ def append_row(row: dict, root: Path = ROOT) -> None:
 
 def write_rows(db, rows: list[dict]) -> None:
     """Add feedback rows to a store that already has the benchmark graph (and its vector index)."""
-    from reviewbench.graph import embed
+    from reviewbench.graph import embed, link_similar
 
     if rows:
         db.execute(WRITE, {"rows": [{**r, "embedding": embed(r["code"])} for r in rows], "writer": WRITER,
                            "benchmark": BENCHMARK, "dataset": DATASET})
+        link_similar(db, [f"{DATASET}:{r['id']}" for r in rows])
+
+
+SIMILAR_CODE = """
+MATCH (:Sample {key: $key})-[sim:SIMILAR_TO]->(n:Sample)-[:SOLVES]->(t:Task)
+OPTIONAL MATCH (n)-[:HAS_BUG]->(b:BugType)
+OPTIONAL MATCH (:Reviewer)-[r:REVIEWED]->(n) WHERE r.prompt = 'neutral' AND NOT r.run_id STARTS WITH 'personas'
+RETURN n.sample_id AS sample, t.task_id AS task, n.is_buggy AS is_buggy, b.name AS bug_type, sim.score AS score,
+       count(r) AS reviews, sum(CASE WHEN r.verdict = 'BUG' THEN 1 ELSE 0 END) AS flagged
+ORDER BY score DESC, sample
+"""
+
+
+def similar_samples(db, row_id: str) -> list[dict]:
+    """The recorded review's SIMILAR_TO neighbours: what the code is, its injected bug type, and how many reviewers
+    (neutral prompt) flagged it."""
+    return [dict(r) for r in db.execute(SIMILAR_CODE, {"key": f"{DATASET}:{row_id}"})]
 
 
 def label(db, row_id: str, is_buggy: bool, root: Path = ROOT) -> dict:

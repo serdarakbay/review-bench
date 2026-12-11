@@ -69,7 +69,8 @@ def test_build_small_graph(tmp_path):
     db = relate.connect(":memory:")
     counts = build(db, tmp_path)
     assert counts == {"Writer": 1, "Task": 1, "Sample": 2, "BugType": 1, "Reviewer": 1,
-                      "WROTE": 2, "SOLVES": 2, "HAS_BUG": 1, "REVIEWED": 2}
+                      "WROTE": 2, "SOLVES": 2, "HAS_BUG": 1, "REVIEWED": 2,
+                      "SIMILAR_TO": 0}  # one task: no other task to link to
     row = db.execute("MATCH (:Reviewer)-[r:REVIEWED]->(s:Sample)-[:HAS_BUG]->(:BugType {name: 'off_by_one'}) "
                      "RETURN r.line_hit AS hit, s.key AS key").single()
     assert row["hit"] is True and row["key"] == "samples_v1:HumanEval/0#off_by_one"

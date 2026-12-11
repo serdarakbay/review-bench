@@ -210,3 +210,39 @@ def test_feedback_cli_refuses_missing_store_and_keeps_store_bytes_on_unknown_id(
     missing = tmp_path / "missing.rl"
     assert runner.invoke(cli.app, ["feedback", row["id"], "--bug", "--store", str(missing)]).exit_code == 1
     assert not missing.exists() and read_rows(tmp_path)[0]["is_buggy"] is None
+
+
+def test_graph_build_links_each_sample_to_similar_samples_of_other_tasks(tmp_path):
+    db = _two_task_graph(tmp_path)
+    rows = list(db.execute("MATCH (a:Sample)-[r:SIMILAR_TO]->(b:Sample), (a)-[:SOLVES]->(ta), (b)-[:SOLVES]->(tb) "
+                           "RETURN ta.task_id AS ta, tb.task_id AS tb, r.score AS score"))
+    assert len(rows) == 8  # 4 samples x the 2 samples of the other task (fewer than k=5 exist)
+    assert all(r["ta"] != r["tb"] and r["score"] > 0.99 for r in rows)
+
+
+def test_feedback_rows_link_to_similar_code_and_report_who_caught_it(tmp_path):
+    from reviewbench.feedback import similar_samples
+
+    db = _two_task_graph(tmp_path)
+    row = _recorded(db, tmp_path)
+    near = similar_samples(db, row["id"])
+    assert len(near) == 4 and {n["task"] for n in near} == {"HumanEval/0", "HumanEval/1"}
+    buggy = next(n for n in near if n["is_buggy"])
+    assert (buggy["bug_type"], buggy["reviews"], buggy["flagged"]) == ("off_by_one", 2, 2)  # ollama + gemini
+
+
+def test_feedback_cli_shows_similar_code(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    import reviewbench.__main__ as cli
+
+    store = tmp_path / "store.rl"
+    _two_task_graph(tmp_path).close()
+    db = relate.connect(str(store))
+    build(db, tmp_path)
+    row = _recorded(db, tmp_path)
+    db.close()
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    out = CliRunner().invoke(cli.app, ["feedback", row["id"], "--bug", "--store", str(store)], env={"COLUMNS": "200"})
+    assert out.exit_code == 0, out.output
+    assert "Similar code in the graph" in out.output and "HumanEval/1#off_by_one" in out.output
