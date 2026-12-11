@@ -724,7 +724,7 @@ def route_cmd(
         if html and result["recommendation"]:
             from reviewbench.viz import route_graph, write_html
 
-            write_html(route_graph(db, file.name, result), html)
+            write_html(route_graph(db, file.name, result, code), html)
     except SyntaxError as e:
         console.print(f"[red]{file} is not valid Python:[/] {e}")
         raise typer.Exit(1)
