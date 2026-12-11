@@ -63,11 +63,13 @@ def test_a_write_without_rows_is_one_call_and_reads_answer_rows():
     assert client.calls[0][1]["parameters"] == {"keys": None}
 
 
+@pytest.mark.filterwarnings("ignore:invalid escape sequence:DeprecationWarning")  # in published sample code
 def test_build_through_the_mcp_tools_gives_the_same_graph_as_build():
     direct = build(relate.connect(":memory:"), ROOT)
     assert build(McpDb(FakeClient(relate.connect(":memory:"))), ROOT) == direct
 
 
+@pytest.mark.filterwarnings("ignore:invalid escape sequence:DeprecationWarning")
 def test_walk_builds_and_reports_counts_and_starter_queries():
     client = FakeClient(relate.connect(":memory:"))
     walk(client, {})
