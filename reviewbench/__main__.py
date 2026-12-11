@@ -442,6 +442,14 @@ def graph_context_cmd(
     console.print(f"wrote {out} ({len(rows)} samples, {empty} without context)")
 
 
+@app.command("mcp")
+def mcp_cmd() -> None:
+    """MCP server on stdio: recommend_reviewer, similar_bugs, review_code for coding agents (see README)."""
+    from reviewbench.mcp_server import main
+
+    main()
+
+
 @app.command("route-backtest")
 def route_backtest(
     min_calls: str = typer.Option("10,20,40", help="Comma-separated min_calls values to compare."),
@@ -496,7 +504,7 @@ def route_cmd(
 
     from reviewbench.graphctx import graph_context, with_context
     from reviewbench.review import NO_TASK
-    from reviewbench.reviewers import build_reviewer
+    from reviewbench.reviewers import available_reviewers, build_reviewer
     from reviewbench.reviewers.base import Prompt
     from reviewbench.route import route
 
@@ -508,14 +516,10 @@ def route_cmd(
         raise typer.Exit(1)
     cfg = load_config()
     available = None
-    if do_review:  # availability does not depend on the prompt
-        available = []
-        for name in cfg["reviewers"]:
-            ok, why = build_reviewer(name, cfg, Prompt.load("neutral_v1")).is_available()
-            if ok:
-                available.append(name)
-            else:
-                console.print(f"[yellow]skip {name}:[/] {why}")
+    if do_review:
+        available, skipped = available_reviewers(cfg)
+        for name, why in skipped.items():
+            console.print(f"[yellow]skip {name}:[/] {why}")
     code = file.read_text(encoding="utf-8")
     db = relate.connect(str(store), read_only=True)
     try:

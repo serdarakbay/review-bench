@@ -24,3 +24,16 @@ def build_reviewer(name: str, cfg: dict, prompt: Prompt):
     reviewer = cls(rcfg, prompt)
     reviewer.name = name  # logged name, budget and concurrency key
     return reviewer
+
+
+def available_reviewers(cfg: dict) -> tuple[list[str], dict[str, str]]:
+    """(configured reviewers that can run here, {name: why not} for the rest). Availability (key, CLI, local
+    server) does not depend on the prompt."""
+    ok, skipped = [], {}
+    for name in cfg["reviewers"]:
+        can, why = build_reviewer(name, cfg, Prompt.load("neutral_v1")).is_available()
+        if can:
+            ok.append(name)
+        else:
+            skipped[name] = why
+    return ok, skipped
