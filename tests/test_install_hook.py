@@ -26,8 +26,9 @@ def test_install_hook_writes_a_pre_commit_hook_that_runs_review_diff(tmp_path):
     assert result.exit_code == 0, result.output
     hook = (repo / ".git/hooks/pre-commit").read_text(encoding="utf-8")
     assert hook.startswith("#!/bin/sh\n")
-    assert f'PYTHONPATH="{ROOT.as_posix()}"' in hook
-    assert f'"{sys.executable.replace(chr(92), "/")}" -m reviewbench review-diff --no-review' in hook
+    assert f"PYTHONPATH={ROOT.as_posix()} " in hook or f"PYTHONPATH='{ROOT.as_posix()}' " in hook
+    assert "-P -m reviewbench review-diff --no-record --no-review" in hook
+    assert sys.executable.replace(chr(92), "/") in hook
 
 
 def test_install_hook_refuses_to_overwrite_an_existing_hook(tmp_path):
@@ -52,3 +53,27 @@ def test_the_installed_hook_routes_a_staged_function_on_commit(tmp_path):
     commit = _git(repo, "commit", "-m", "add max_gap")
     assert commit.returncode == 0, commit.stderr
     assert "max_gap" in commit.stdout + commit.stderr  # review-diff's table, printed by the hook
+
+
+def test_modules_in_the_target_repo_do_not_shadow_the_hook_imports(tmp_path):
+    repo = _repo(tmp_path)
+    assert CliRunner().invoke(app, ["install-hook", str(repo), "--no-review"]).exit_code == 0
+    (repo / "yaml.py").write_text("raise SystemExit('SHADOWED')\n", encoding="utf-8")
+    (repo / "gap.py").write_text("def f(xs):\n    return xs[0]\n", encoding="utf-8")
+    _git(repo, "add", "yaml.py", "gap.py")
+    commit = _git(repo, "commit", "-m", "x")
+    assert commit.returncode == 0, commit.stdout + commit.stderr
+    assert "SHADOWED" not in commit.stdout + commit.stderr
+
+
+def test_the_hook_does_not_record_other_repositories_code_into_this_store(tmp_path):
+    repo = _repo(tmp_path)
+    CliRunner().invoke(app, ["install-hook", str(repo)])
+    assert "review-diff --no-record" in (repo / ".git/hooks/pre-commit").read_text(encoding="utf-8")
+
+
+def test_hook_paths_are_shell_quoted():
+    from reviewbench.__main__ import _hook_line
+
+    line = _hook_line("/opt/my $dir/rb", "/opt/py`x`/python", "")
+    assert "'/opt/my $dir/rb'" in line and "'/opt/py`x`/python'" in line

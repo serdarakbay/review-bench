@@ -1,0 +1,2 @@
+# The macOS/Linux launcher must keep LF: a CR after #!/bin/sh breaks it.
+relate-extension/unix/reviewbench text eol=lf

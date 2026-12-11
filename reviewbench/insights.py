@@ -108,7 +108,7 @@ RAMP = ["var(--surface)", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd",
 def _shade(missed: int, most: int) -> tuple[str, str]:
     """(fill, ink) for a heatmap cell: blue steps by misses; white text on the darker steps."""
     step = 0 if not missed else 1 + round((len(RAMP) - 2) * missed / max(most, 1))
-    return RAMP[step], ("#ffffff" if step >= 4 else "#191919" if step else "var(--ink)")
+    return RAMP[step], ("#ffffff" if step >= 5 else "#191919" if step else "var(--ink)")
 
 
 def html(db) -> str:

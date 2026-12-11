@@ -453,8 +453,11 @@ python -m reviewbench install-hook C:\path\to\your\repo --no-review   # free: on
 ```
 
 It writes `.git/hooks/pre-commit` (found with `git rev-parse --git-path hooks`), which calls this checkout's
-Python and store by absolute path, so the other repository needs no install. It never overwrites an existing
-hook: it prints the line to add instead. `git commit --no-verify` skips the hook once.
+Python and store by absolute path (`python -P`, so files in the other repository cannot shadow this project's
+modules), so the other repository needs no install. The hook passes `--no-record`: the other repository's code is
+not written into this checkout's store. It never overwrites an existing hook: it prints the line to add
+instead. A staged `.py` file that does not parse blocks the commit even with `--no-review`; `git commit
+--no-verify` skips the hook once.
 
 ### Feedback: the graph grows with use
 

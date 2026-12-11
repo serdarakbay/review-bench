@@ -529,11 +529,19 @@ def graph_context_cmd(
     console.print(f"wrote {out} ({len(rows)} samples, {empty} without context)")
 
 
+def _hook_line(root: str, python: str, args: str) -> str:
+    """The hook's command: this checkout's Python and package by absolute (shell-quoted) path. -P keeps the target
+    repository's own top-level files (a yaml.py, say) from shadowing this project's imports."""
+    import shlex
+
+    return f"PYTHONPATH={shlex.quote(root)} exec {shlex.quote(python)} -P -m reviewbench review-diff{args}"
+
+
 @app.command("install-hook")
 def install_hook(
     repo: Path = typer.Argument(Path("."), help="The git repository whose commits should be reviewed."),
     no_review: bool = typer.Option(False, "--no-review", help="Hook only shows the routed reviewer per function "
-                                   "(free, never blocks)."),
+                                   "(free; blocks only if a staged .py file does not parse)."),
     context: bool = typer.Option(False, "--context", help="Hook adds the graph note to each prompt."),
 ) -> None:
     """Install a git pre-commit hook in REPO that runs `review-diff` on the staged changes (bypass: --no-verify)."""
@@ -548,9 +556,9 @@ def install_hook(
     hook = hooks / "pre-commit"
     if hook.exists():
         console.print(f"[red]{repo} already has a pre-commit hook ({hook}); add this line to it yourself:[/]")
-    args = " --no-review" * no_review + " --context" * context
-    line = (f'PYTHONPATH="{ROOT.as_posix()}" exec "{Path(sys.executable).as_posix()}" -m reviewbench '
-            f"review-diff{args}")
+    # --no-record: other repositories' code stays out of this checkout's store and data/feedback.jsonl
+    line = _hook_line(ROOT.as_posix(), Path(sys.executable).as_posix(),
+                      " --no-record" + " --no-review" * no_review + " --context" * context)
     if hook.exists():
         console.print(line, markup=False, highlight=False)
         raise typer.Exit(1)
@@ -572,6 +580,7 @@ def review_diff(
     max_functions: int = typer.Option(20, help="Refuse to review more changed functions than this (one paid "
                                       "call each)."),
     store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+    no_record: bool = typer.Option(False, "--no-record", help="Do not write the reviews into the store (feedback)."),
 ) -> None:
     """Review every function a git change touches, each with the reviewer the graph picks for it. Exit 1 on a BUG."""
     import subprocess
@@ -651,7 +660,7 @@ def review_diff(
     console.print(table)
     if not no_review:
         console.print(f"[dim]{bugs} BUG in {len(changes)} function{'s' * (len(changes) != 1)}, ${cost:.4f}[/]")
-    if recorded:
+    if recorded and not no_record:
         _record(store, recorded)
     if bugs:
         raise typer.Exit(1)
