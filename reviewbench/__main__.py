@@ -469,6 +469,26 @@ def graph_build(
     console.print(table)
 
 
+@graph_app.command("insights")
+def graph_insights(
+    out: Path = typer.Option(ROOT / "docs" / "graph_insights.md", help="Markdown report to write."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Multi-hop Cypher questions over the graph: real-bug blind spots, writer x reviewer, catch per bug type."""
+    import relate
+
+    from reviewbench.insights import markdown
+
+    db = relate.connect(str(store), read_only=True)
+    try:
+        text = markdown(db)
+    finally:
+        db.close()
+    out.write_text(text, encoding="utf-8", newline="\n")
+    console.print(text, markup=False, highlight=False)
+    console.print(f"[dim]wrote {out}[/]")
+
+
 @graph_app.command("context")
 def graph_context_cmd(
     samples: Path = typer.Argument(..., exists=True, dir_okay=False, help="Samples JSONL, e.g. data/samples_v2.jsonl."),
