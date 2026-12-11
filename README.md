@@ -32,7 +32,9 @@ reject each review so the graph grows with use.
   neighbours as `SIMILAR_TO` edges; fulltext index on relationships + `db.index.fulltext.queryRelationships`
   joined to graph hops (`search`); `UNION` (`--html`); `UNWIND` batch writes (`graph build`); `MERGE` + live
   writes into the store after a review (feedback); `read_only` connections for every read; `relate.viz` +
-  `neo4j-viz` for the interactive HTML graph; `relate serve` for Relate's own MCP surface and for Bolt access.
+  `neo4j-viz` for the interactive HTML graph; `relate serve` for Relate's own MCP surface and for Bolt access;
+  a command-kind extension (`relate run reviewbench`) that builds the same graph through Relate's extension
+  mount and its `update_schema` / `write_cypher` / `read_cypher` tools.
 
 **Setup and run** (Windows PowerShell; Python 3.11+; no API key needed for the first result):
 
@@ -57,7 +59,8 @@ published store.
 
 **Built during the hackathon.** The repository started on 2026-11-24, inside the hackathon period. The
 benchmark (datasets, runs, manual reviews) came first; the graph layer, `route`, the backtest, the
-graph-context prompt, `--html`, `review-diff`, the MCP server and `feedback` were built in December. Claude Code
+graph-context prompt, `--html`, `review-diff`, the MCP server, `feedback`, `search`, `graph insights`,
+`SIMILAR_TO` and the Relate extension were built in December. Claude Code
 (Anthropic) was used as a coding assistant throughout; every number in this README comes from the runs in
 `results/`.
 
@@ -307,6 +310,23 @@ python -m reviewbench route path\to\file.py --review --context   # ...with the g
 python -m reviewbench route-backtest --min-calls 10 --prior-weights 0,50
 python -m reviewbench graph context data/samples_v2.jsonl   # per-sample notes for prompt graphctx_v1
 ```
+
+Or build it with Relate's own extension mount (Relate CLI below; run from the repository root, after the
+`.venv` setup above):
+
+```powershell
+relate extension install reviewbench --from relate-extension
+relate run reviewbench -d my-reviews.rl
+```
+
+`relate run` starts [relate-extension/reviewbench.cmd](relate-extension/reviewbench.cmd), which runs
+[reviewbench/relate_ext.py](reviewbench/relate_ext.py) in the `.venv`. The extension never opens the store:
+the host owns it and serves MCP tools over stdin/stdout, and the extension sends the same statements as
+`graph build` through them (index DDL to `update_schema`, `$rows` writes split under the host's 1,000-row and
+8 MiB-per-line caps, reads to `read_cypher`). It prints the counts above (about 6 s here) and three starter
+queries; the manifest sets `requires-fresh-store`, so it refuses a store that already holds data. Verified on
+Windows only: the launcher is a `.cmd` file with Python after its first line, because the mount spawns one
+executable and Windows cannot spawn a `.py` file directly.
 
 Query the store directly with the Relate CLI (a separate binary, not installed by pip:
 `powershell -ExecutionPolicy ByPass -c "irm https://relatedb.ai/install.ps1 | iex"`, then open a new shell):
@@ -585,10 +605,12 @@ reviewbench/
   diff.py       review-diff: the functions a git change touches
   feedback.py   reviews recorded into the graph, labeled by `feedback`
   search.py     search: fulltext over reviewer explanations, joined to the graph
+  relate_ext.py `relate run reviewbench`: graph build through Relate's extension mount (MCP client)
   insights.py   graph insights: real-bug blind spots, writer x reviewer, catch per bug type
   mcp_server.py MCP server: recommend_reviewer, similar_bugs, search_reviews, review_code
 examples/       max_gap.py: an off-by-one example for route
 reviewbench.rl  the Relate store (single file, rebuilt by `graph build`)
+relate-extension/  Relate extension package: extension.json + reviewbench.cmd (`relate run reviewbench`)
 prompts/        neutral_v1, adversarial_v1, edgecases_v1, graphctx_v1, writer_v1, writer_mbpp_v1
   personas/     7 persona system prompts (MIT, sources in each file header) + LICENSES.md
 docs/           results.md (full result tables), manual reviews (adjudication, right-reason grading), images
