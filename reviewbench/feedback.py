@@ -30,18 +30,23 @@ CREATE (t:Task {task_id: $benchmark + '/' + r.id, benchmark: $benchmark, prompt:
 CREATE (w)-[:WROTE]->(s:Sample {key: $dataset + ':' + r.id, sample_id: r.id, dataset: $dataset,
         is_buggy: r.is_buggy, bug_line: null, mutation: null, adjudication: null, code: r.code,
         embedding: r.embedding})-[:SOLVES]->(t)
-CREATE (v)-[:REVIEWED {run_id: $dataset, prompt: r.prompt, verdict: r.verdict, reported_line: r.line,
+CREATE (v)-[:REVIEWED {run_id: $dataset, prompt: r.prompt, context: r.context, verdict: r.verdict,
+        reported_line: r.line,
         line_hit: null, explanation: r.explanation, cost_usd: r.cost_usd, latency_s: r.latency_s,
         right_reason: null}]->(s)
 """
 
 
-def new_row(code: str, task: str, reviewer: str, model: str, prompt: str, result, path: str = "") -> dict:
-    """One feedback row for a finished review (`result`: ReviewResult); unlabeled (is_buggy None)."""
+def new_row(code: str, task: str, reviewer: str, model: str, prompt: str, result, path: str = "",
+            context: bool = False) -> dict:
+    """One feedback row for a finished review (`result`: ReviewResult); unlabeled (is_buggy None).
+
+    `prompt`: the route candidate's prompt (e.g. "neutral"); `context`: the graph note was added to it. The call
+    counts for that candidate either way (the note's measured effect was not significant)."""
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     row_id = hashlib.sha1(code.encode() + stamp.encode() + os.urandom(8)).hexdigest()[:8]
     return {"id": row_id, "timestamp": stamp, "path": path, "task": task, "code": code, "reviewer": reviewer,
-            "model": model, "prompt": prompt, "verdict": result.verdict, "line": result.line,
+            "model": model, "prompt": prompt, "context": context, "verdict": result.verdict, "line": result.line,
             "explanation": result.explanation, "cost_usd": result.cost_usd, "latency_s": result.latency_s,
             "is_buggy": None}
 

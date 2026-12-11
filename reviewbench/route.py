@@ -27,6 +27,7 @@ CALL db.index.vector.queryNodes('sample_embedding', $n, $vector) YIELD node, sco
 MATCH (node)-[:SOLVES]->(t:Task)
 WITH t, max(score) AS sim
 MATCH (t)<-[:SOLVES]-(s:Sample)<-[r:REVIEWED]-(v:Reviewer)
+WHERE s.is_buggy IS NOT NULL  // unlabeled feedback reviews (feedback.py) are not evidence
 RETURN t.task_id AS task, sim, v.name AS reviewer, r.prompt AS prompt,
        sum(CASE WHEN s.is_buggy AND r.verdict = 'BUG' THEN 1 ELSE 0 END) AS tp,
        sum(CASE WHEN s.is_buggy AND r.verdict <> 'BUG' THEN 1 ELSE 0 END) AS fn,
@@ -155,10 +156,15 @@ def _summary(t: dict, picks: int, differ: int) -> dict:
             "tasks": picks, "differs_from_global": differ}
 
 
-def _totals(db) -> dict[str, dict]:
+def _benchmark_only(query: str) -> str:
+    """The query without feedback tasks (feedback.py), so the backtest reproduces the published numbers."""
+    return query.replace("RETURN ", "WHERE t.benchmark <> 'local' RETURN ", 1)
+
+
+def _totals(db, benchmark_only: bool = False) -> dict[str, dict]:
     """Counts per candidate over every task."""
     totals: dict[str, dict] = {}
-    for r in db.execute(TASK_COUNTS):
+    for r in db.execute(_benchmark_only(TASK_COUNTS) if benchmark_only else TASK_COUNTS):
         tot = totals.setdefault(f"{r['reviewer']}/{r['prompt']}", dict.fromkeys(COUNT_KEYS, 0))
         for k in COUNT_KEYS:
             tot[k] += r[k]
@@ -191,10 +197,10 @@ RETURN t.task_id AS task, s.key AS sample, v.name AS reviewer, r.prompt AS promp
 BASE_PROMPT = "neutral"  # every reviewer ran it on every dataset
 
 
-def _paired(db) -> dict[tuple[str, str], dict[str, tuple[dict, dict]]]:
+def _paired(db, benchmark_only: bool = False) -> dict[tuple[str, str], dict[str, tuple[dict, dict]]]:
     """(neutral candidate a, other candidate b) -> task -> (counts of a, counts of b) on the samples both reviewed."""
     per_sample: dict[str, dict[str, tuple[str, dict]]] = {}
-    for r in db.execute(SAMPLE_COUNTS):
+    for r in db.execute(_benchmark_only(SAMPLE_COUNTS) if benchmark_only else SAMPLE_COUNTS):
         per_sample.setdefault(f"{r['reviewer']}/{r['prompt']}", {})[r["sample"]] = (r["task"], r)
     paired = {}
     for a, sa in per_sample.items():
@@ -249,12 +255,12 @@ def backtest(db, settings: list[tuple[int, float]], f1_tolerance: float = 0.02) 
     pairs. Returns, per setting, pooled counts of the route picks and of the global picks on the same samples, and
     exact McNemar p-values (catch on buggy, false alarm on correct samples), Holm-adjusted over all settings."""
     by_task: dict[str, dict[str, dict]] = {}
-    for r in db.execute(TASK_COUNTS):
+    for r in db.execute(_benchmark_only(TASK_COUNTS)):
         by_task.setdefault(r["task"], {})[f"{r['reviewer']}/{r['prompt']}"] = r
     on_sample: dict[str, dict[str, dict[str, dict]]] = {}  # task -> candidate -> sample -> counts
-    for r in db.execute(SAMPLE_COUNTS):
+    for r in db.execute(_benchmark_only(SAMPLE_COUNTS)):
         on_sample.setdefault(r["task"], {}).setdefault(f"{r['reviewer']}/{r['prompt']}", {})[r["sample"]] = r
-    totals, paired = _totals(db), _paired(db)
+    totals, paired = _totals(db, benchmark_only=True), _paired(db, benchmark_only=True)
     n_samples = db.execute("MATCH (s:Sample) RETURN count(s) AS n").single()["n"]
 
     zero = lambda: dict.fromkeys(COUNT_KEYS, 0)  # noqa: E731
@@ -268,7 +274,7 @@ def backtest(db, settings: list[tuple[int, float]], f1_tolerance: float = 0.02) 
             continue
         g = picked[0]
 
-        sims = sorted((r for r in db.execute(TASK_SIMS, {"n": n_samples, "vector": embed(q["code"])})
+        sims = sorted((r for r in db.execute(_benchmark_only(TASK_SIMS), {"n": n_samples, "vector": embed(q["code"])})
                        if r["task"] != task), key=lambda r: (-r["sim"], r["task"]))
         rows = [{"task": s["task"], "sim": s["sim"], "reviewer": c.split("/", 1)[0], "prompt": c.split("/", 1)[1],
                  **{k: r[k] for k in COUNT_KEYS}}

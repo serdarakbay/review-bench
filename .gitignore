@@ -11,3 +11,6 @@ CLAUDE.local.md
 
 # personal hackathon notes (not published)
 HACKATHON.md
+
+# feedback reviews hold the user's own code (python -m reviewbench feedback)
+data/feedback.jsonl

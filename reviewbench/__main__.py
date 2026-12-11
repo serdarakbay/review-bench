@@ -419,17 +419,20 @@ def feedback_cmd(
     """Label a recorded review; from then on it counts in route and, if a bug, shows in the graph note."""
     import relate
 
-    from reviewbench.feedback import label
+    from reviewbench.feedback import label, read_rows
 
     if bug == ok:
         console.print("[red]Give exactly one of --bug or --ok.[/]")
         raise typer.Exit(1)
+    if not store.exists():
+        console.print(f"[red]{store} not found.[/] Run: python -m reviewbench graph build")
+        raise typer.Exit(1)
+    if not any(r["id"] == review_id for r in read_rows(ROOT)):  # before opening the store: no write at all
+        console.print(f"[red]No recorded review with id {review_id}.[/]")
+        raise typer.Exit(1)
     db = relate.connect(str(store))
     try:
         row = label(db, review_id, bug, ROOT)
-    except KeyError:
-        console.print(f"[red]No recorded review with id {review_id}.[/]")
-        raise typer.Exit(1)
     finally:
         db.close()
     flagged = row["verdict"] == "BUG"
@@ -568,7 +571,8 @@ def review_diff(
             cost += r.cost_usd or 0.0
             bugs += r.verdict == "BUG"
             if r.verdict != PARSE_ERROR:
-                recorded.append(new_row(ch.code, "", reviewer.name, reviewer.model, prompt.name, r, path=where))
+                recorded.append(new_row(ch.code, "", reviewer.name, reviewer.model, rec["prompt"], r, path=where,
+                                        context=bool(note)))
             line = str(ch.start + r.line - 1) if r.line else ""  # the reviewer numbered the function's own lines
             color = {"BUG": "red", "OK": "green"}.get(r.verdict, "yellow")
             table.add_row(where, f"{ch.start}-{ch.end}", f"{reviewer.name} / {prompt.name}",
@@ -721,7 +725,8 @@ def route_cmd(
     chosen, p = picked_reviewer(cfg, rec, note)
     console.print(f"\n[bold]Review[/] with {chosen.name}/{chosen.model}, prompt {p.name}_{p.version}")
     result = _review_and_print(chosen, task or NO_TASK, code, note)
-    _record(store, [new_row(code, task, chosen.name, chosen.model, p.name, result, path=file.name)])
+    _record(store, [new_row(code, task, chosen.name, chosen.model, rec["prompt"], result, path=file.name,
+                            context=bool(note))])
 
 
 if __name__ == "__main__":

@@ -82,6 +82,7 @@ def add_context(db, samples_path: Path, out_path: Path) -> list[dict]:
     """Copy of a samples file with a `context` field per sample (the sample's own code is the query)."""
     with samples_path.open(encoding="utf-8") as f:
         samples = [json.loads(line) for line in f if line.strip()]
-    out = [{**s, "context": graph_context(db, s["code"], s["task_id"])} for s in samples]
+    # n_team=0: benchmark prompt inputs never depend on local feedback in the store
+    out = [{**s, "context": graph_context(db, s["code"], s["task_id"], n_team=0)} for s in samples]
     out_path.write_text("".join(json.dumps(s) + "\n" for s in out), encoding="utf-8", newline="\n")
     return out

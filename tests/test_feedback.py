@@ -133,3 +133,80 @@ def test_feedback_cli_labels_and_reports(tmp_path, monkeypatch):
     assert runner.invoke(cli.app, ["feedback", "nope", "--bug", "--store", str(store)]).exit_code == 1
     assert runner.invoke(cli.app, ["feedback", row["id"], "--store", str(store)]).exit_code == 1  # no label
     assert runner.invoke(cli.app, ["feedback", row["id"], "--bug", "--ok", "--store", str(store)]).exit_code == 1
+
+
+def _two_task_graph(tmp_path):
+    rows, calls = [], []
+    for t in ("HumanEval/0", "HumanEval/1"):
+        rows += [{**_sample(f"{t}#correct", False), "code": CODE}, {**_sample(f"{t}#off_by_one", True, "off_by_one", 2),
+                                                                  "code": CODE}]
+        calls += [_call(f"{t}#correct", False, "OK"), _call(f"{t}#off_by_one", True, "BUG", line=2, bug_line=2)]
+    _write_jsonl(tmp_path / "data/samples_v1.jsonl", rows)
+    _write_jsonl(tmp_path / "results/ollama-full-v1/calls.jsonl", calls)
+    _write_jsonl(tmp_path / "results/gemini-full-v1/calls.jsonl", [{**c, "reviewer": "gemini"} for c in calls])
+    db = relate.connect(":memory:")
+    build(db, tmp_path)
+    return db
+
+
+def test_backtest_unchanged_by_labeled_feedback(tmp_path):
+    from reviewbench.route import backtest
+
+    db = _two_task_graph(tmp_path)
+    before = backtest(db, [(1, 0.0)])  # tie: both reviewers perfect, gemini picked by name order
+    miss = ReviewResult(verdict="OK", line=None, explanation="e", raw_response="{}", latency_s=1.0)
+    row = new_row(CODE, "", "gemini", "flash", "neutral", miss)  # gemini missed a bug in near-identical code
+    append_row(row, tmp_path)
+    write_rows(db, [row])
+    label(db, row["id"], True, tmp_path)
+    assert backtest(db, [(1, 0.0)]) == before
+
+
+def test_unlabeled_feedback_is_not_a_route_neighbour(tmp_path):
+    from reviewbench.route import route
+
+    db = _two_task_graph(tmp_path)
+    row = _recorded(db, tmp_path)
+    tasks = [n["task"] for n in route(db, CODE, min_calls=1)["neighbours"]]
+    assert f"local/{row['id']}" not in tasks
+    label(db, row["id"], True, tmp_path)
+    assert f"local/{row['id']}" in [n["task"] for n in route(db, CODE, min_calls=1)["neighbours"]]
+
+
+def test_graph_note_records_base_prompt_and_context_flag(tmp_path):
+    db = _graph(tmp_path)
+    result = ReviewResult(verdict="BUG", line=2, explanation="e", raw_response="{}", latency_s=1.0)
+    row = new_row(CODE, "", "ollama", "qwen", "neutral", result, context=True)
+    write_rows(db, [row])
+    r = db.execute("MATCH ()-[r:REVIEWED {run_id: 'feedback'}]->() RETURN r.prompt AS p, r.context AS c").single()
+    assert (r["p"], r["c"]) == ("neutral", True)
+
+
+def test_benchmark_graph_notes_never_include_team_bugs(tmp_path):
+    from reviewbench.graphctx import add_context
+
+    db = _graph(tmp_path)
+    label(db, _recorded(db, tmp_path)["id"], True, tmp_path)
+    _write_jsonl(tmp_path / "in.jsonl", [{**_sample("HumanEval/9#correct", False), "code": CODE}])
+    out = add_context(db, tmp_path / "in.jsonl", tmp_path / "out.jsonl")
+    assert "team confirmed" not in out[0]["context"]
+
+
+def test_feedback_cli_refuses_missing_store_and_keeps_store_bytes_on_unknown_id(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    import reviewbench.__main__ as cli
+
+    store = tmp_path / "store.rl"
+    db = relate.connect(str(store))
+    build(db, _graph(tmp_path) and tmp_path)
+    row = _recorded(db, tmp_path)
+    db.close()
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    runner = CliRunner()
+    raw = store.read_bytes()
+    assert runner.invoke(cli.app, ["feedback", "nope", "--bug", "--store", str(store)]).exit_code == 1
+    assert store.read_bytes() == raw
+    missing = tmp_path / "missing.rl"
+    assert runner.invoke(cli.app, ["feedback", row["id"], "--bug", "--store", str(missing)]).exit_code == 1
+    assert not missing.exists() and read_rows(tmp_path)[0]["is_buggy"] is None
