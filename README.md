@@ -11,10 +11,12 @@ fewest false alarms, and it remembers the bugs your team confirms.
 
 **Use case.** Coding agents and developers ask a second LLM to review code, but nobody knows which reviewer
 to trust for which kind of code. A cheap model raises false alarms on correct code; a strong one costs more
-(Gemini Flash-Lite $0.0003 per review here, Claude Sonnet $0.007–0.011). review-bench measured that (the benchmark below), and the graph turns those measurements into a decision
-for code the benchmark never saw: `route` picks a reviewer + prompt, `review-diff` reviews each function a git
-change touches with its own pick, the MCP server gives the same to coding agents, and `feedback` lets the team
-confirm or reject each review so the graph grows with use.
+(Gemini Flash-Lite $0.0003 per review here, Claude Sonnet $0.007–0.011). review-bench measured that (the
+benchmark below), and the graph turns those measurements into a decision for code the benchmark never saw:
+`route` picks a reviewer + prompt, `review-diff` reviews each function a git change touches with its own pick,
+`search` finds what reviewers said before (and whether they were right), `graph insights` shows the blind spots
+no reviewer covers, the MCP server gives the same to coding agents, and `feedback` lets the team confirm or
+reject each review so the graph grows with use.
 
 **How it uses Relate.**
 - **Mode: single file** (`reviewbench.rl`, committed, about 20 MB). The graph is derived from the published
@@ -22,10 +24,13 @@ confirm or reject each review so the graph grows with use.
   without building anything, and copied as a unit. In-memory would vanish with the process; a directory store
   adds nothing for one writer. Opened from Python, embedded (`import relate`), no server, no API key.
 - **What the graph models:** `(:Writer)-[:WROTE]->(:Sample)-[:SOLVES]->(:Task)`, `(:Sample)-[:HAS_BUG]->(:BugType)`,
-  `(:Reviewer)-[:REVIEWED {verdict, reported_line, line_hit, right_reason, cost_usd, ...}]->(:Sample)`, and a
-  vector index on a structural code embedding of every Sample (details in [Graph layer](#graph-layer-relate)).
+  `(:Reviewer)-[:REVIEWED {verdict, reported_line, line_hit, right_reason, cost_usd, ...}]->(:Sample)`,
+  `(:Sample)-[:SIMILAR_TO {score}]->(:Sample)`, a vector index on a structural code embedding of every Sample and
+  a fulltext index on every review's explanation (details in [Graph layer](#graph-layer-relate)).
 - **Relate features used:** single-file store; embedded Python API; vector index + `db.index.vector.queryNodes`
-  in the same Cypher query as the graph hops (`route`); `UNWIND` batch writes (`graph build`); `MERGE` + live
+  in the same Cypher query as the graph hops (`route`), and per node inside one query to store the k-nearest
+  neighbours as `SIMILAR_TO` edges; fulltext index on relationships + `db.index.fulltext.queryRelationships`
+  joined to graph hops (`search`); `UNION` (`--html`); `UNWIND` batch writes (`graph build`); `MERGE` + live
   writes into the store after a review (feedback); `read_only` connections for every read; `relate.viz` +
   `neo4j-viz` for the interactive HTML graph; `relate serve` for Relate's own MCP surface and for Bolt access.
 
@@ -270,12 +275,13 @@ What the graph models:
 (:Sample)-[:HAS_BUG]->(:BugType {name})
 (:Reviewer {name, model})-[:REVIEWED {run_id, prompt, verdict, reported_line, line_hit, explanation,
                                       cost_usd, latency_s, right_reason}]->(:Sample)
+(:Sample)-[:SIMILAR_TO {score}]->(:Sample)     the 5 most similar Samples of other tasks
 ```
 
 | node / relationship | count |
 |---|---|
 | Writer / Task / Sample / BugType / Reviewer | 3 / 493 / 1,009 / 7 / 5 |
-| WROTE / SOLVES / HAS_BUG / REVIEWED | 1,009 / 1,009 / 430 / 15,283 |
+| WROTE / SOLVES / HAS_BUG / REVIEWED / SIMILAR_TO | 1,009 / 1,009 / 430 / 15,283 / 5,045 |
 
 - `sample_id` is unique only inside one dataset (Claude and Gemini both wrote `Mbpp/6`), so a Sample is
   keyed by `dataset:sample_id`.
@@ -283,6 +289,9 @@ What the graph models:
   parsed from its tables; a grade that does not land on a `BUG` call stops the build.
 - `embedding` is a structural code vector with no model and no key: AST node types, identifiers and
   parent>child node pairs, feature-hashed into 256 dimensions (vector index `sample_embedding`).
+- `SIMILAR_TO` stores that vector neighbourhood as edges (one query: `queryNodes` per Sample, its own task
+  excluded), so similarity can be walked in Cypher paths; `explanation` has the fulltext index
+  `review_explanation`.
 - Smoke runs, the repeatability run and calls that ended in an error are left out.
 
 ### Setup and run
@@ -395,7 +404,8 @@ prompt, p = 0.07 unadjusted) is within its run-to-run spread (93.4% in `samples-
 (`relate.viz` turns the Cypher result into a `neo4j-viz` graph; the picture at the top of this README):
 the file, the similar tasks the recommended reviewer + prompt was scored on (edge label: cosine similarity),
 their samples and injected bug types, and every call that reviewer made there, green when right (`BUG` on buggy
-code, `OK` on correct code) and red when wrong. No API key.
+code, `OK` on correct code) and red when wrong. The two most similar bugs your team confirmed (feedback) are
+added in teal, captioned `team: BUG`, whichever reviewer found them. No API key.
 
 ### `review-diff`: review a git change function by function
 
@@ -423,8 +433,9 @@ Every review made by `route --review` or `review-diff` is written into the store
 (:Reviewer)-[:REVIEWED {run_id: 'feedback', prompt, context, verdict, reported_line, explanation, cost_usd}]->(that Sample)
 ```
 
-`python -m reviewbench feedback <id> --bug` (or `--ok`) records the team's verdict and prints whether the
-reviewer was right, raised a false alarm or missed the bug. From then on:
+`python -m reviewbench feedback <id> --bug` (or `--ok`) records the team's verdict, prints whether the
+reviewer was right, raised a false alarm or missed the bug, and lists the most similar code in the graph
+(`SIMILAR_TO`) with its bug type and how many reviewers flagged it. From then on:
 
 - the call counts in `route` like a benchmark call (catch, false alarm, cost), for code similar to it;
 - a confirmed bug appears in the graph note (`--context`, MCP `similar_bugs`) under
@@ -437,14 +448,46 @@ slightly (route needs at least 10 buggy and 10 correct calls per candidate and s
 graph learns slowly by design. Rows are kept in `data/feedback.jsonl` (gitignored: it holds your code) and
 re-imported by `graph build`.
 
+### `search`: what did reviewers say before, and were they right?
+
+```powershell
+python -m reviewbench search "off by one"
+python -m reviewbench search "empty list" --reviewer claude --limit 5
+python -m reviewbench search "mutable OR default" --json
+```
+
+A fulltext index on the 15,283 explanations, joined in the same Cypher query to who said it, about which code,
+which injected bug, and whether the verdict was right. Plain words must all match (`off by one` finds the 56
+explanations that say it; the index default, any word, found 3,869). The first table answers "when a reviewer
+says this, how often is it right?": for "off by one", Claude, Gemini Flash and Argon were right every time
+(13, 6, 6 matches) and Qwen 20 of 24. Quoted phrases are not supported by Relate's fulltext syntax; use words.
+
+### `graph insights`: blind spots
+
+`python -m reviewbench graph insights` runs multi-hop Cypher over the store and writes
+[docs/graph_insights.md](docs/graph_insights.md):
+
+- **Real bugs no reviewer names.** Of the 22 real writer bugs (manual adjudication), 8 were named for the right
+  reason by none of the 5 reviewers, and 5 by exactly one; the local Qwen is the only one for 3 of those 5,
+  although it raises the most false alarms of all five.
+- **Writer × reviewer** on the same MBPP+ tasks, reproducing the same-model finding above from the graph.
+- **Catch per injected bug type** and reviewer (`comparison_flip` and `remove_branch` have the most misses).
+
+A path query over `SIMILAR_TO` (Relate CLI): Gemini's real bugs, the most similar injected bugs, and who
+pinpointed those:
+
+```powershell
+relate query --database reviewbench.rl --mode markdown "MATCH (s:Sample {adjudication: 'gemini_bug'})-[sim:SIMILAR_TO]->(n:Sample)-[:HAS_BUG]->(b:BugType) WHERE b.name <> 'natural' MATCH (v:Reviewer)-[r:REVIEWED {prompt: 'neutral', line_hit: true}]->(n) RETURN s.sample_id AS gemini_bug, n.sample_id AS similar_mutant, b.name AS bug_type, round(sim.score, 3) AS similarity, collect(DISTINCT v.name) AS pinpointed_by ORDER BY similarity DESC LIMIT 5"
+```
+
 ### MCP server for coding agents
 
 ```powershell
 claude mcp add review-bench -- C:\path\to\review-bench\.venv\Scripts\python.exe -m reviewbench mcp
 ```
 
-Three tools over the same graph: `recommend_reviewer(code)` (no API call), `similar_bugs(code)` (the graph
-note) and `review_code(code, task, with_graph_note)` (one paid call by the recommended reviewer that can run on
+Four tools over the same graph: `recommend_reviewer(code)` (no API call), `similar_bugs(code)` (the graph
+note), `search_reviews(query, limit)` (the `search` command) and `review_code(code, task, with_graph_note)` (one paid call by the recommended reviewer that can run on
 this machine). Graph reads are read-only; `review_code` does not record feedback (an agent labeling its own
 reviews would bias the data). Relate's own MCP surface gives raw read-only Cypher on the same store and works
 side by side:
@@ -472,8 +515,8 @@ with GraphDatabase.driver("bolt://127.0.0.1:7687") as driver:
 ### Paid LLMs and keys
 
 Without any key or CLI: `graph build`, `route` (also `--json`, `--html`, `--context` without `--review`),
-`route-backtest`, `review-diff --no-review`, `feedback`, the MCP tools `recommend_reviewer` and `similar_bugs`,
-and all Cypher/Bolt queries.
+`route-backtest`, `review-diff --no-review`, `feedback`, `search`, `graph insights`, the MCP tools
+`recommend_reviewer`, `similar_bugs` and `search_reviews`, and all Cypher/Bolt queries.
 
 A review (`route --review`, `review-diff`, `review`, MCP `review_code`) calls one reviewer; reviewers whose key
 or CLI is missing are skipped and the pick is made among the rest:
@@ -535,7 +578,9 @@ reviewbench/
   viz.py        route --html: the route decision as an interactive graph
   diff.py       review-diff: the functions a git change touches
   feedback.py   reviews recorded into the graph, labeled by `feedback`
-  mcp_server.py MCP server: recommend_reviewer, similar_bugs, review_code
+  search.py     search: fulltext over reviewer explanations, joined to the graph
+  insights.py   graph insights: real-bug blind spots, writer x reviewer, catch per bug type
+  mcp_server.py MCP server: recommend_reviewer, similar_bugs, search_reviews, review_code
 examples/       max_gap.py: an off-by-one example for route
 reviewbench.rl  the Relate store (single file, rebuilt by `graph build`)
 prompts/        neutral_v1, adversarial_v1, edgecases_v1, graphctx_v1, writer_v1, writer_mbpp_v1
