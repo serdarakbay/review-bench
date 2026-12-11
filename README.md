@@ -491,7 +491,11 @@ Quoted phrases, wildcards and fields are not supported by Relate's fulltext synt
 ### `graph insights`: blind spots
 
 `python -m reviewbench graph insights` runs multi-hop Cypher over the store and writes
-[docs/graph_insights.md](docs/graph_insights.md):
+[docs/graph_insights.md](docs/graph_insights.md); with `--html docs/graph_insights.html` also one self-contained
+page (no script, light and dark mode; download and open it, GitHub shows HTML as source):
+
+![Graph insights page: real bugs x reviewers](docs/img/graph_insights.jpg)
+
 
 - **Real bugs no reviewer names.** Of the 22 real writer bugs (manual adjudication), 8 were named for the right
   reason by none of the 5 reviewers, and 5 by exactly one; the local Qwen is the only one for 3 of those 5,

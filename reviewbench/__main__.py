@@ -483,18 +483,23 @@ def graph_build(
 def graph_insights(
     out: Path = typer.Option(ROOT / "docs" / "graph_insights.md", help="Markdown report to write."),
     store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+    html_out: Path | None = typer.Option(None, "--html", help="Also write the same insights as one HTML page."),
 ) -> None:
     """Multi-hop Cypher questions over the graph: real-bug blind spots, writer x reviewer, catch per bug type."""
     import relate
 
-    from reviewbench.insights import markdown
+    from reviewbench.insights import html, markdown
 
     db = relate.connect(str(store), read_only=True)
     try:
         text = markdown(db)
+        page = html(db) if html_out else None
     finally:
         db.close()
     out.write_text(text, encoding="utf-8", newline="\n")
+    if page:
+        html_out.write_text(page, encoding="utf-8", newline="\n")
+        console.print(f"[dim]wrote {html_out}[/]")
     console.print(text, markup=False, highlight=False)
     console.print(f"[dim]wrote {out}[/]")
 
