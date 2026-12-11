@@ -505,6 +505,43 @@ def graph_insights(
     console.print(f"[dim]wrote {out}[/]")
 
 
+@graph_app.command("query")
+def graph_query(
+    query: str | None = typer.Argument(None, help="A name from queries/ (run without it to list them) or raw Cypher."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Run a saved Cypher query (queries/<name>.cypher) or raw Cypher on the store, read-only; prints a table."""
+    from reviewbench.queries import available, resolve, run
+
+    if query is None:
+        table = Table("query", "what it answers")
+        for name, description in available().items():
+            table.add_row(name, description)
+        console.print(table)
+        console.print("[dim]python -m reviewbench graph query <name>  |  or pass raw Cypher in quotes[/]")
+        return
+    import relate
+
+    db = relate.connect(str(store), read_only=True)
+    try:
+        rows = run(db, resolve(query))
+    except Exception as e:  # Relate's syntax and read-only errors: show them, no traceback
+        from rich.markup import escape
+
+        console.print(f"[red]Query failed (the store is opened read-only):[/] {escape(str(e))}", highlight=False)
+        raise typer.Exit(1)
+    finally:
+        db.close()
+    if not rows:
+        console.print("(no rows)")
+        return
+    table = Table(*rows[0])
+    for r in rows:
+        table.add_row(*(str(v) for v in r.values()))
+    console.print(table)
+    console.print(f"[dim]{len(rows)} rows[/]")
+
+
 @graph_app.command("context")
 def graph_context_cmd(
     samples: Path = typer.Argument(..., exists=True, dir_okay=False, help="Samples JSONL, e.g. data/samples_v2.jsonl."),

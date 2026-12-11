@@ -15,7 +15,7 @@ to trust for which kind of code. A cheap model raises false alarms on correct co
 benchmark below), and the graph turns those measurements into a decision for code the benchmark never saw:
 `route` picks a reviewer + prompt, `review-diff` reviews each function a git change touches with its own pick,
 `search` finds what reviewers said before (and whether they were right), `graph insights` shows the blind spots
-no reviewer covers, the MCP server gives the same to coding agents, and `feedback` lets the team confirm or
+no reviewer covers, `graph query` runs saved Cypher questions without the Relate CLI, the MCP server gives the same to coding agents, and `feedback` lets the team confirm or
 reject each review so the graph grows with use.
 
 **How it uses Relate.**
@@ -59,7 +59,7 @@ published store.
 
 **Built during the hackathon.** The repository started on 2026-11-24, inside the hackathon period. The
 benchmark (datasets, runs, manual reviews) came first; the graph layer, `route`, the backtest, the
-graph-context prompt, `--html`, `review-diff`, the MCP server, `feedback`, `search`, `graph insights`,
+graph-context prompt, `--html`, `review-diff`, the MCP server, `feedback`, `search`, `graph insights`, `graph query`,
 `SIMILAR_TO` and the Relate extension were built in December. Claude Code
 (Anthropic) was used as a coding assistant throughout; every number in this README comes from the runs in
 `results/`.
@@ -306,6 +306,7 @@ What the graph models:
 ```powershell
 pip install -r requirements.txt                          # includes relate-db
 python -m reviewbench graph build                        # rebuilds reviewbench.rl (optional: it is committed)
+python -m reviewbench graph query                        # list the saved Cypher queries; then: graph query schema
 python -m reviewbench route path\to\file.py              # recommend reviewer + prompt, no API key
 python -m reviewbench route path\to\file.py --json       # the same, machine-readable
 python -m reviewbench route path\to\file.py --review     # then review the file with the pick (needs its key/CLI)
@@ -332,6 +333,22 @@ spawns one executable, and Windows cannot spawn a `.py` file, so the Windows lau
 Python after its first line. On macOS/Linux install from `relate-extension/unix` instead (a `sh` line that starts
 `.venv/bin/python` on the same file): its start-up is tested here under Git Bash with a stand-in venv, but
 `relate run` itself was run on Windows only.
+
+**Saved queries, no Relate CLI needed.** `python -m reviewbench graph query` lists the Cypher files in
+[queries/](queries) (adding a `.cypher` file adds a query; its first `//` line is the description);
+`graph query <name>` runs one on the embedded store, opened read-only (Relate refuses any write), and prints a
+table; `graph query "MATCH ..."` runs raw Cypher the same way.
+
+| query | what it answers |
+|---|---|
+| `schema` | node and relationship counts |
+| `false_alarms` | false-alarm rate per reviewer, neutral prompt (the table below) |
+| `shared_false_alarms` | correct samples that 3+ reviewers call buggy: suspect references, not just noise |
+| `cost_per_catch` | USD per caught injected bug on the paired sets |
+| `similar_but_missed` | a reviewer caught an injected bug, then missed the same bug type in a `SIMILAR_TO` neighbour |
+
+`cost_per_catch` (neutral prompt, `samples_v1`–`v3`, 317 injected bugs each): Qwen catches 302 for $0, Flash-Lite
+303 for $0.00078 per catch, Gemini Flash 312 for $0.0037, Argon 312 for $0.0070, Claude 310 for $0.019.
 
 Query the store directly with the Relate CLI (a separate binary, not installed by pip:
 `powershell -ExecutionPolicy ByPass -c "irm https://relatedb.ai/install.ps1 | iex"`, then open a new shell):
@@ -563,7 +580,7 @@ with GraphDatabase.driver("bolt://127.0.0.1:7687") as driver:
 ### Paid LLMs and keys
 
 Without any key or CLI: `graph build`, `route` (also `--json`, `--html`, `--context` without `--review`),
-`route-backtest`, `review-diff --no-review`, `feedback`, `search`, `graph insights`, the MCP tools
+`route-backtest`, `review-diff --no-review`, `feedback`, `search`, `graph insights`, `graph query`, the MCP tools
 `recommend_reviewer`, `similar_bugs` and `search_reviews`, and all Cypher/Bolt queries.
 
 A review (`route --review`, `review-diff`, `review`, MCP `review_code`) calls one reviewer; reviewers whose key
@@ -629,8 +646,10 @@ reviewbench/
   search.py     search: fulltext over reviewer explanations, joined to the graph
   relate_ext.py `relate run reviewbench`: graph build through Relate's extension mount (MCP client)
   insights.py   graph insights: real-bug blind spots, writer x reviewer, catch per bug type
+  queries.py    graph query: saved Cypher files in queries/, or raw Cypher, read-only
   mcp_server.py MCP server: recommend_reviewer, similar_bugs, search_reviews, review_code
 examples/       max_gap.py: an off-by-one example for route
+queries/        saved Cypher queries for `graph query` (one .cypher file each)
 reviewbench.rl  the Relate store (single file, rebuilt by `graph build`)
 relate-extension/  Relate extension package: extension.json + reviewbench.cmd (`relate run reviewbench`)
 prompts/        neutral_v1, adversarial_v1, edgecases_v1, graphctx_v1, writer_v1, writer_mbpp_v1
