@@ -367,8 +367,8 @@ def review(
     _review_and_print(chosen, task or NO_TASK, file.read_text(encoding="utf-8"))
 
 
-def _review_and_print(chosen, task: str, code: str, context: str = "") -> None:
-    """Run one review and print verdict, the reported line, explanation, latency and cost."""
+def _review_and_print(chosen, task: str, code: str, context: str = ""):
+    """Run one review and print verdict, the reported line, explanation, latency and cost; returns the result."""
     from reviewbench.reviewers.base import PARSE_ERROR
 
     try:
@@ -389,6 +389,54 @@ def _review_and_print(chosen, task: str, code: str, context: str = "") -> None:
     console.print(result.explanation, markup=False)
     cost = f", ${result.cost_usd:.4f}" if result.cost_usd else ""
     console.print(f"[dim]{result.latency_s:.1f}s{cost}[/]")
+    return result
+
+
+def _record(store: Path, rows: list[dict]) -> None:
+    """Write reviews to data/feedback.jsonl and the live store (feedback.py), and say how to label each."""
+    import relate
+
+    from reviewbench.feedback import append_row, write_rows
+
+    for row in rows:
+        append_row(row, ROOT)
+    db = relate.connect(str(store))
+    try:
+        write_rows(db, rows)
+    finally:
+        db.close()
+    for row in rows:
+        console.print(f"[dim]recorded {row['path']} as {row['id']}: python -m reviewbench feedback {row['id']} --bug | --ok[/]")
+
+
+@app.command("feedback")
+def feedback_cmd(
+    review_id: str = typer.Argument(..., help="Id printed after a review (route --review, review-diff)."),
+    bug: bool = typer.Option(False, "--bug", help="The code really has a bug."),
+    ok: bool = typer.Option(False, "--ok", help="The code is correct."),
+    store: Path = typer.Option(ROOT / "reviewbench.rl", help="Relate store from `graph build`."),
+) -> None:
+    """Label a recorded review; from then on it counts in route and, if a bug, shows in the graph note."""
+    import relate
+
+    from reviewbench.feedback import label
+
+    if bug == ok:
+        console.print("[red]Give exactly one of --bug or --ok.[/]")
+        raise typer.Exit(1)
+    db = relate.connect(str(store))
+    try:
+        row = label(db, review_id, bug, ROOT)
+    except KeyError:
+        console.print(f"[red]No recorded review with id {review_id}.[/]")
+        raise typer.Exit(1)
+    finally:
+        db.close()
+    flagged = row["verdict"] == "BUG"
+    outcome = {(True, True): "reviewer was right (bug caught)", (False, False): "reviewer was right (no bug)",
+               (True, False): "false alarm", (False, True): "missed bug"}[(flagged, bug)]
+    console.print(f"{review_id}: {row['reviewer']} said {row['verdict']}, labeled {'BUG' if bug else 'OK'}: "
+                  f"{outcome}. Counts in route from now on.")
 
 
 graph_app = typer.Typer(no_args_is_help=True, help="Graph layer: samples, writers and reviewer calls in Relate.")
@@ -462,6 +510,7 @@ def review_diff(
     from reviewbench.graphctx import graph_context
     from reviewbench.review import NO_TASK, picked_reviewer
     from reviewbench.reviewers import available_reviewers
+    from reviewbench.reviewers.base import PARSE_ERROR
     from reviewbench.route import route
 
     try:
@@ -491,7 +540,9 @@ def review_diff(
     table = Table(title="review-diff" + (f" against {base}" if base else " (staged)"))
     for col in ("function", "lines", "reviewer / prompt", "verdict", "line", "explanation"):
         table.add_column(col, overflow="fold")
-    bugs, cost = 0, 0.0
+    from reviewbench.feedback import new_row
+
+    bugs, cost, recorded = 0, 0.0, []
     db = relate.connect(str(store), read_only=True)
     try:
         for ch in changes:
@@ -516,6 +567,8 @@ def review_diff(
                 continue
             cost += r.cost_usd or 0.0
             bugs += r.verdict == "BUG"
+            if r.verdict != PARSE_ERROR:
+                recorded.append(new_row(ch.code, "", reviewer.name, reviewer.model, prompt.name, r, path=where))
             line = str(ch.start + r.line - 1) if r.line else ""  # the reviewer numbered the function's own lines
             color = {"BUG": "red", "OK": "green"}.get(r.verdict, "yellow")
             table.add_row(where, f"{ch.start}-{ch.end}", f"{reviewer.name} / {prompt.name}",
@@ -525,6 +578,8 @@ def review_diff(
     console.print(table)
     if not no_review:
         console.print(f"[dim]{bugs} BUG in {len(changes)} function{'s' * (len(changes) != 1)}, ${cost:.4f}[/]")
+    if recorded:
+        _record(store, recorded)
     if bugs:
         raise typer.Exit(1)
 
@@ -661,9 +716,12 @@ def route_cmd(
             raise typer.Exit(1)
         return
 
+    from reviewbench.feedback import new_row
+
     chosen, p = picked_reviewer(cfg, rec, note)
     console.print(f"\n[bold]Review[/] with {chosen.name}/{chosen.model}, prompt {p.name}_{p.version}")
-    _review_and_print(chosen, task or NO_TASK, code, note)
+    result = _review_and_print(chosen, task or NO_TASK, code, note)
+    _record(store, [new_row(code, task, chosen.name, chosen.model, p.name, result, path=file.name)])
 
 
 if __name__ == "__main__":

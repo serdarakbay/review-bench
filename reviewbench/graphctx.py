@@ -4,7 +4,8 @@ For a sample, vector search finds the most similar Samples of OTHER tasks (the s
 excluded, so no answer leaks in), then two graph reads build a short note:
   - bug patterns: (Sample)-[:HAS_BUG]->(BugType) plus the injected change (Sample.mutation) of the nearest mutants;
   - past catches: explanations on (Reviewer)-[:REVIEWED]->(buggy Sample) edges that found the bug for the right
-    reason (reported line within +-1 of the injected line, or graded `right` by hand for natural bugs).
+    reason (reported line within +-1 of the injected line, or graded `right` by hand for natural bugs);
+  - team-confirmed bugs: BUG explanations on reviews recorded by the tool that the team labeled buggy (feedback.py).
 """
 
 import json
@@ -34,9 +35,17 @@ WITH node, score, r ORDER BY size(r.explanation), r.explanation
 WITH node, score, collect(r.explanation)[0] AS explanation
 RETURN explanation, score ORDER BY score DESC, node.key LIMIT $k
 """
+# reviews recorded by the tool (feedback.py) that the team labeled as real bugs
+TEAM = """
+CALL db.index.vector.queryNodes('sample_embedding', $n, $vector) YIELD node, score
+MATCH (node)-[:SOLVES]->(t:Task)
+WHERE t.task_id <> $task AND node.dataset = 'feedback' AND node.is_buggy = true
+MATCH (:Reviewer)-[r:REVIEWED {verdict: 'BUG'}]->(node)
+RETURN r.explanation AS explanation, score ORDER BY score DESC, node.key LIMIT $k
+"""
 
 
-def graph_context(db, code: str, exclude_task: str, n_patterns: int = 3, n_catches: int = 2) -> str:
+def graph_context(db, code: str, exclude_task: str, n_patterns: int = 3, n_catches: int = 2, n_team: int = 2) -> str:
     """Short note for the {context} slot of graphctx_v1; empty if the graph has nothing similar."""
     params = {"n": db.execute("MATCH (s:Sample) RETURN count(s) AS n").single()["n"], "vector": embed(code),
               "task": exclude_task}
@@ -49,6 +58,10 @@ def graph_context(db, code: str, exclude_task: str, n_patterns: int = 3, n_catch
     if catches:
         lines.append("How reviewers found real bugs in similar functions:")
         lines += [f"- {c['explanation'].strip()}" for c in catches]
+    team = list(db.execute(TEAM, {**params, "k": n_team}))
+    if team:
+        lines.append("Bugs your team confirmed in similar code:")
+        lines += [f"- {t['explanation'].strip()}" for t in team]
     return "\n".join(lines)
 
 

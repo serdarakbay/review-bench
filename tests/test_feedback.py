@@ -95,3 +95,41 @@ def test_backtest_queries_skip_feedback_tasks(tmp_path):
     row = _recorded(db, tmp_path)
     label(db, row["id"], True, tmp_path)
     assert [r["task"] for r in db.execute(QUERY_CODE)] == ["HumanEval/0"]
+
+
+def test_graph_context_shows_team_confirmed_bug(tmp_path):
+    from reviewbench.graphctx import graph_context
+
+    db = _graph(tmp_path)
+    row = _recorded(db, tmp_path)
+    assert "Bugs your team confirmed" not in graph_context(db, CODE, exclude_task="")  # unlabeled: not shown
+    label(db, row["id"], True, tmp_path)
+    ctx = graph_context(db, CODE, exclude_task="")
+    assert "Bugs your team confirmed in similar code:\n- index out of range" in ctx
+    label(db, row["id"], False, tmp_path)  # a false alarm is not a confirmed bug
+    assert "Bugs your team confirmed" not in graph_context(db, CODE, exclude_task="")
+
+
+def test_feedback_cli_labels_and_reports(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    import reviewbench.__main__ as cli
+
+    _graph(tmp_path).close()
+    store = tmp_path / "store.rl"
+    db = relate.connect(str(store))
+    build(db, tmp_path)
+    row = _recorded(db, tmp_path)
+    db.close()
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    runner = CliRunner()
+
+    ok = runner.invoke(cli.app, ["feedback", row["id"], "--bug", "--store", str(store)])
+    assert ok.exit_code == 0, ok.output
+    assert "reviewer was right" in ok.output
+    assert read_rows(tmp_path)[0]["is_buggy"] is True
+    fa = runner.invoke(cli.app, ["feedback", row["id"], "--ok", "--store", str(store)])
+    assert "false alarm" in fa.output
+    assert runner.invoke(cli.app, ["feedback", "nope", "--bug", "--store", str(store)]).exit_code == 1
+    assert runner.invoke(cli.app, ["feedback", row["id"], "--store", str(store)]).exit_code == 1  # no label
+    assert runner.invoke(cli.app, ["feedback", row["id"], "--bug", "--ok", "--store", str(store)]).exit_code == 1
