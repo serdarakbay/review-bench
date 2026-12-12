@@ -1,5 +1,7 @@
 # review-bench
 
+**[Demo video (2 min)](https://youtu.be/s-okHGpPD0M) · [Devpost](https://devpost.com/software/review-bench)**
+
 **Which LLM should review this code?** review-bench graded 15,283 reviews by 5 LLMs (Claude, three Gemini
 models, a local Qwen) on 1,009 code samples (buggy and correct, the bug known), and stores every review in a Relate graph.
 For new code, the graph finds similar past code and recommends the reviewer that caught bugs there with the
